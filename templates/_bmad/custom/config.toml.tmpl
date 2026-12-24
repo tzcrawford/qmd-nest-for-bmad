@@ -1,0 +1,10 @@
+# Team settings for BMad. They override _bmad/config.toml, which setup manages.
+
+[core]
+project_name = "@@NAME@@"
+
+[core.knowledge_sources.project-docs]
+kind = "cli"
+target = "qmd"
+tool = "search"
+guidance = "Past decisions, specs and work logs of this project. Run: qmd search \"<keywords>\" -c @@PLANNING@@, then qmd get for the matching files."

@@ -1,0 +1,13 @@
+# Workspace layout
+
+This workspace has two git repos. `{project-root}`, the folder that holds `_bmad/`, is the planning repo. The code repo, `@@NAME@@`, is a bare clone at `{project-root}/repos/@@NAME@@.git`. Each branch has its own worktree at `{project-root}/repos/@@NAME@@.git/<branch>`.
+
+When a run reads, changes, tests or reviews code, CODE is the absolute path of one of those worktrees.
+
+- **Choosing it:** use the worktree or branch that the request, ticket or spec names. If none is named, ask. In an unattended run, stop and report that it's missing.
+- **Creating it:** when asked for a new branch, run `git -C {project-root}/repos/@@NAME@@.git worktree add --no-track -b <branch> <branch> @@MAIN@@`, then install dependencies the way the code repo's docs say.
+- **Checking it:** before the first edit, `git -C CODE rev-parse --show-toplevel` must print CODE. If it doesn't, stop.
+- **"The repository" means CODE** in every step about code: HEAD and `baseline_revision`, the current branch, working-tree status, diffs, `{source_root}`, builds, tests, and guides such as `AGENTS.md`, `TESTING.md` and `REVIEW.md`. Use `git -C CODE ...`, or run with CODE as the working directory. The planning repo's HEAD and status say nothing about the code.
+- **Subagents** get CODE as an absolute path, and these rules.
+- **Records stay in the planning repo:** tickets, specs, result files and deferred work go in `_bmad-output/` and are committed there, separately from the code. Never write planning files into CODE.
+- **Merging and pushing:** don't merge into `@@MAIN@@` or push either repo unless the user asks.

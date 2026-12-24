@@ -1,0 +1,13 @@
+# Decisions
+
+Newest first. Mark reversals rather than deleting entries.
+
+## @@DATE@@: Planning and code live in two repos, with one worktree per feature
+- **Decision:** `@@PLANNING@@` holds planning docs and BMad. `@@NAME@@` holds code, as a bare clone in `repos/` with a worktree for each branch. `_bmad/custom/rules.toml` tells the BMad skills which repo is which.
+- **Why:** Keeps planning out of the code repo and lets features proceed side by side. One agent session can reach both.
+- **Rejected:** A `docs/` folder in the code repo, which mixes planning commits into the code history.
+
+## @@DATE@@: QMD indexes only `_bmad-output/` and `memory/`
+- **Decision:** Current state lives in `status.md`, decisions here, and history in dated logs in `memory/`. QMD indexes those two folders after each commit.
+- **Why:** Searches return project knowledge only. Append-only logs can't show current state, so status has its own file.
+- **Rejected:** Indexing all markdown, which picks up BMad's own files.

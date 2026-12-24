@@ -1,0 +1,26 @@
+# Loads workspace.md into the BMad skills that read or change code, so they use
+# the right worktree instead of this planning repo. Agents and workflows take
+# the same setting in different tables, hence two rules.
+
+[[rules]]
+id = "workspace-agents"
+match = "bmad-agent-*"
+
+[rules.agent]
+persistent_facts = ["file:{project-root}/_bmad/custom/workspace.md"]
+
+[[rules]]
+id = "workspace-workflows"
+match = [
+  "bmad-build*",
+  "bmad-code-review",
+  "bmad-deep-recon",
+  "bmad-facilitate",
+  "bmad-project-context",
+  "bmad-retrospective",
+  "bmad-review",
+  "bmad-walkthrough",
+]
+
+[rules.workflow]
+persistent_facts = ["file:{project-root}/_bmad/custom/workspace.md"]

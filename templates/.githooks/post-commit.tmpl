@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Reindex QMD after each commit. Never block a commit if QMD is missing or fails.
+command -v qmd >/dev/null 2>&1 || exit 0
+"$(git rev-parse --show-toplevel)/scripts/update_qmd.sh" >/dev/null 2>&1 || echo "post-commit: QMD reindex failed (non-fatal)" >&2
+exit 0

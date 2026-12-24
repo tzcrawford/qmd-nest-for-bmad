@@ -1,0 +1,35 @@
+# @@PLANNING@@
+
+Planning and project docs for @@NAME@@. The code lives in a separate repo, `@@NAME@@`. Never mix the two.
+
+## Layout
+
+- `_bmad-output/` - current status, decisions, plans, and tickets. Source of truth; edit in place.
+- `memory/` - append-only dated logs: `YYYY-MM-DD-topic-in-kebab-case.md`.
+- `repos/` - git-ignored; a bare clone of the code repo with one worktree per branch.
+- `AGENTS.md` - agent instructions, including where knowledge goes and how to add a worktree.
+- `_bmad/custom/` - this project's BMad settings. `workspace.md` tells the skills where the code is.
+- `scripts/update_qmd.sh` - reindexes `_bmad-output/` and `memory/` in QMD. The `post-commit` hook runs it.
+- `skills-lock.json` and the skills folder - BMad Method @@BMAD_VERSION@@.
+
+## Setup on another machine
+
+Needs [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/), and [QMD](https://github.com/tobi/qmd).
+
+```bash
+git clone @@PLANNING_REMOTE@@ @@PLANNING@@
+cd @@PLANNING@@
+
+# Code repo: bare clone + one worktree per branch
+git clone --bare @@CODE_REMOTE@@ repos/@@NAME@@.git
+# A bare clone doesn't track remote branches until you add this
+git -C repos/@@NAME@@.git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+git -C repos/@@NAME@@.git fetch origin
+git -C repos/@@NAME@@.git worktree add @@MAIN@@ @@MAIN@@
+git -C repos/@@NAME@@.git/@@MAIN@@ branch --set-upstream-to=origin/@@MAIN@@ @@MAIN@@
+
+scripts/update_qmd.sh                  # creates the search collection, then indexes
+git config core.hooksPath .githooks    # reindex after each commit
+```
+
+If you move or rename this directory, run `git -C repos/@@NAME@@.git worktree repair <absolute-path-to-each-worktree>`, then `qmd collection remove @@PLANNING@@` and `scripts/update_qmd.sh`.

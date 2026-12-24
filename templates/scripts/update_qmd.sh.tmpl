@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Reindex the planning docs. Safe to run from any directory, and to repeat.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+COLLECTION=@@PLANNING@@
+MASK='{_bmad-output,memory}/**/*.md'
+
+# Create the collection on first run (new clone or new collaborator).
+if ! qmd collection show "$COLLECTION" >/dev/null 2>&1; then
+  qmd collection add "$ROOT" --name "$COLLECTION" --mask "$MASK"
+fi
+qmd update
+qmd embed -c "$COLLECTION"
