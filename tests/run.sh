@@ -437,6 +437,10 @@ fi
 TMP_ROOT="$(mktemp -d)"
 export TMP_ROOT TEST_BASH BMAD_REF
 trap 'rm -rf "$TMP_ROOT"' EXIT
+# Fetch BMad's installer once. Cases that did it at the same time would break
+# each other's download. A refused run fetches it, and creates nothing.
+(TMP=$TMP_ROOT; setup_case fetch; refused "fetching the installer" 'unknown coding agent' fetch --agents nosuchagent)
+
 failed=0
 set -- new existing empty early git3 git3new team noindex
 while [ $# -gt 0 ]; do
