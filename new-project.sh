@@ -42,6 +42,40 @@ refuse_credentials() { # refuse_credentials OPTION URL
     *@*|*:*[!0-9]*) die "the $1 URL has a username, password or token in it. Remove it, and use a git credential helper or an SSH URL" ;;
   esac
 }
+check_qmd() { # older releases may not support a project's own search index
+  local needed=2.6.3 version major minor patch
+  version="$(qmd --version 2>/dev/null | sed -n 's/^qmd \([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p')" || true
+  [ -n "$version" ] || die "can't tell which version of QMD is installed. QMD $needed or newer is required"
+  IFS=. read -r major minor patch <<<"$version"
+  [ $((major * 1000000 + minor * 1000 + patch)) -ge 2006003 ] ||
+    die "QMD $version is too old; $needed or newer is required. To update it, run: npm install -g @tobilu/qmd"
+}
+check_agents() { # check_agents INSTALLER_VERSION: accepts what the installer accepts
+  local listed unknown
+  listed="$(npx --yes "bmad-method@$1" --list-tools </dev/null 2>/dev/null)" ||
+    die "can't run the BMad installer. To see why, run: npx bmad-method@$1 --list-tools"
+  # Each line has an ID, a display name and a folder, with two or more spaces between.
+  unknown="$(printf '%s\n' "$listed" | AGENTS="$AGENTS" awk -F '  +' '
+    { known[tolower($1)] = 1; known[tolower($2)] = 1 }
+    END {
+      n = split(ENVIRON["AGENTS"], agents, ",")
+      for (i = 1; i <= n; i++) {
+        agent = agents[i]
+        gsub(/^[ \t]+|[ \t]+$/, "", agent)
+        if (agent != "" && !(tolower(agent) in known)) { printf "%s%s", separator, agent; separator = ", " }
+      }
+    }')"
+  [ -z "$unknown" ] || die "unknown coding agent in --agents: $unknown. For all IDs, run: npx bmad-method@$1 --list-tools"
+}
+absolute_remote() { # absolute_remote URL: prints it, with a relative path made absolute
+  case "$1" in
+    ''|/*|*://*) printf '%s\n' "$1"; return ;;
+  esac
+  case "${1%%/*}" in
+    *:*) printf '%s\n' "$1"; return ;; # host:path, for SSH
+  esac
+  if [ -d "$1" ]; then (CDPATH='' cd -- "$1" && pwd); else printf '%s\n' "$PWD/${1#./}"; fi
+}
 
 NAME='' DIR=. CODE_REMOTE='' PLANNING_REMOTE='' AGENTS=claude-code BMAD_REF=v7.3.0
 while [ $# -gt 0 ]; do
@@ -65,6 +99,7 @@ done
 refuse_credentials --code-remote "$CODE_REMOTE"
 refuse_credentials --planning-remote "$PLANNING_REMOTE"
 [ -n "$NAME" ] || { usage >&2; exit 1; }
+case "$AGENTS" in *[!\ ,]*) ;; *) die "--agents needs at least one coding agent" ;; esac
 case "$NAME" in
   [!a-z0-9]*|*[!a-z0-9_-]*) die "NAME must be lowercase letters, digits, - and _" ;;
 esac
@@ -72,6 +107,7 @@ case "$BMAD_REF" in v[0-6].*) die "BMad Method $BMAD_REF is too old; v7 is requi
 for tool in git npx uv qmd; do
   command -v "$tool" >/dev/null || die "$tool is not installed (see Requirements in README.md)"
 done
+check_qmd
 # Use the installer of the same release. Branches, and the few releases without
 # an installer on npm, get the tested one.
 INSTALLER=7.3.0
@@ -91,6 +127,9 @@ CODE="$ROOT/repos/$NAME.git"
 if [ "$(git -C "$DIR" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
   die "$DIR is inside another git repo; choose a different --dir"
 fi
+CODE_REMOTE="$(absolute_remote "$CODE_REMOTE")"
+PLANNING_REMOTE="$(absolute_remote "$PLANNING_REMOTE")"
+check_agents "$INSTALLER"
 
 STEP=''
 step() { STEP=$1; echo "==> $1"; }

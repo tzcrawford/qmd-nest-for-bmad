@@ -195,6 +195,46 @@ case_empty() { # a code remote with no commits yet, and two agents
   git -C "$WORK/blank-planning/repos/blank.git/main" push --quiet -u origin main
 }
 
+case_early() { # mistakes are caught before anything is created
+  setup_case early
+  mkdir out bin
+  # A stand-in QMD, so that any version can be tried.
+  printf '#!/bin/sh\necho "$FAKE_QMD"\n' > bin/qmd
+  chmod +x bin/qmd
+  local real_path=$PATH version root
+  export FAKE_QMD PATH="$WORK/bin:$PATH"
+  for version in 2.6.2 2.5.10 1.9.9 0.9.0; do
+    FAKE_QMD="qmd $version (abc1234)"
+    refused "QMD $version" "QMD $version is too old; 2.6.3 or newer" app --dir out
+  done
+  FAKE_QMD='something else'
+  refused "unreadable QMD version" 'QMD 2.6.3 or newer' app --dir out
+  # New enough: these get past the QMD check, to the unknown agent.
+  for version in 2.6.3 2.10.0 3.0.0; do
+    FAKE_QMD="qmd $version"
+    refused "QMD $version" 'nosuchagent' app --dir out --agents nosuchagent
+  done
+  PATH=$real_path
+
+  refused "unknown agents" 'unknown coding agent in --agents: nosuchagent, Other One\. For all IDs' app --dir out --agents 'claude-code, nosuchagent,Other One'
+  case "$OUT" in *'==>'*) fail "the unknown agent was found too late" ;; esac
+  refused "no agents" '--agents needs' app --dir out --agents ,
+  [ -z "$(ls -A out)" ] || fail "a refused run left files behind"
+
+  # Relative remotes are recorded as absolute paths. Agents can go by their
+  # display names, as in BMad's installer.
+  git init --quiet --bare -b main code.git
+  git init --quiet --bare -b main planning.git
+  create paths --dir out --code-remote ./code.git --planning-remote planning.git --agents 'Claude Code'
+  root="$WORK/out/paths-planning"
+  check_project "$root" paths main
+  [ "$(git -C "$root/repos/paths.git" remote get-url origin)" = "$WORK/code.git" ] || fail "the code remote isn't absolute"
+  [ "$(git -C "$root" remote get-url origin)" = "$WORK/planning.git" ] || fail "the planning remote isn't absolute"
+  expect "code path in README" "$(cat "$root/README.md")" "git clone --bare --single-branch $WORK/code.git "
+  expect "planning path in README" "$(cat "$root/README.md")" "git clone $WORK/planning.git "
+  git -C "$root" push --quiet -u origin main
+}
+
 if [ $# -eq 2 ] && [ "$1" = --case ]; then
   TMP=$TMP_ROOT "case_$2"
   exit 0
@@ -204,7 +244,7 @@ TMP_ROOT="$(mktemp -d)"
 export TMP_ROOT TEST_BASH BMAD_REF
 trap 'rm -rf "$TMP_ROOT"' EXIT
 pids='' failed=0
-for name in new existing empty; do
+for name in new existing empty early; do
   bash "${BASH_SOURCE[0]}" --case "$name" > "$TMP_ROOT/$name.log" 2>&1 &
   pids="$pids $name:$!"
 done

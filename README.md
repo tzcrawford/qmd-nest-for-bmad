@@ -64,10 +64,11 @@ This project also nests only one code repo. If your product is made of several, 
 
 ## Quick start
 
-Clone this repo. Then, in the folder where you keep your projects:
+In the folder where you keep your projects:
 
 ```bash
-path/to/qmd-nest-for-bmad/new-project.sh my-app
+git clone https://github.com/tzcrawford/qmd-nest-for-bmad.git
+qmd-nest-for-bmad/new-project.sh my-app
 ```
 
 This creates `my-app-planning/` with both repos and their first commits. Nothing is pushed. The script ends by listing your next steps, such as adding remotes.
