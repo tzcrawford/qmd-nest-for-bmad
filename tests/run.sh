@@ -311,7 +311,7 @@ case_git3() { # Git 3.0's defaults, with an existing code repo: every documented
   [ -d "$code/three" ] && [ -d "$code/team-other" ] || fail "workspace.md's worktree commands went wrong"
 
   # The generated README.md, on another machine and after a move
-  git init --quiet --bare -b main copy.git
+  git init --quiet --bare -b main --object-format=sha1 copy.git
   git -C "$root" push --quiet "$WORK/copy.git" main 2>/dev/null || fail "can't push the planning repo"
   mkdir machine2
   block "$root/README.md" 'Setup on another machine' | follow machine2 "s|<planning-repo-url>|$WORK/copy.git|"
@@ -322,10 +322,14 @@ case_git3() { # Git 3.0's defaults, with an existing code repo: every documented
 
 case_git3new() { # Git 3.0's defaults, starting from nothing and from an empty remote
   setup_case git3new
-  git init --quiet --bare -b main --object-format=sha1 code.git
+  local repo
+  for repo in code new-code new-planning; do git init --quiet --bare -b main --object-format=sha1 "$repo.git"; done
   git3_defaults
   create fresh
   check_project "$WORK/fresh-planning" fresh main
+  # Both new repos can be pushed to a host that accepts only SHA-1.
+  git -C "$WORK/fresh-planning" push --quiet "$WORK/new-planning.git" main || fail "can't push the new planning repo"
+  git -C "$WORK/fresh-planning/repos/fresh.git/main" push --quiet "$WORK/new-code.git" main || fail "can't push the new code repo"
   create blank --code-remote "$WORK/code.git"
   check_project "$WORK/blank-planning" blank main
   git -C "$WORK/blank-planning/repos/blank.git/main" push --quiet -u origin main || fail "can't push to the empty remote"

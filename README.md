@@ -161,6 +161,7 @@ Then ask your agent to run `bmad setup`. If the installer said "installed, with 
 - Git hooks reindex before a commit or pull command returns. This takes a few seconds, or longer after large changes.
 - Each project has its own QMD index, so commits don't reindex your other projects, and searches don't find them. Start QMD's MCP server (`qmd mcp`) in the planning repo so that it serves this index.
 - The code repo is bare, and Git 3.0 will refuse to use a bare repo unless `--git-dir` names it. That's why the commands here use `--git-dir`. Inside a worktree, git works as usual.
+- New repos use SHA-1, as in Git 2. Git 3.0 plans to use SHA-256 by default, and a host that doesn't accept it would refuse your first push. If you make a remote yourself with Git 3.0, use `git init --bare --object-format=sha1`. An existing code repo keeps its format.
 - If the code repo has a `.qmd/` index of its own, QMD uses that one inside the worktrees. Search from the planning repo's root instead.
 - Only the code repo's default branch is cloned as a local branch. The others are available as `origin/<branch>`.
 - Remote URLs are written to the generated `README.md`, which is why URLs with credentials are refused. Use SSH or a [git credential helper](https://git-scm.com/docs/gitcredentials).

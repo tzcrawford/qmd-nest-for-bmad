@@ -135,6 +135,9 @@ STEP=''
 step() { STEP=$1; echo "==> $1"; }
 trap 'echo "new-project.sh: failed while $STEP. To start over, delete $ROOT" >&2' ERR
 
+# Git 3.0 plans to use SHA-256 for new repos, but not every host accepts those.
+FORMAT=sha1
+
 step "creating the code repo"
 mkdir -p "$ROOT/repos"
 # Git 3.0 uses a bare repo only if --git-dir names it, so don't use git -C here.
@@ -145,7 +148,7 @@ if [ -n "$CODE_REMOTE" ]; then
   git --git-dir="$CODE" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
   git --git-dir="$CODE" fetch origin
 else
-  git init --quiet --bare -b main "$CODE"
+  git init --quiet --bare -b main --object-format="$FORMAT" "$CODE"
 fi
 MAIN="$(git --git-dir="$CODE" symbolic-ref --short HEAD)"
 NEW_CODE=''
@@ -153,7 +156,7 @@ if [ -z "$(git --git-dir="$CODE" for-each-ref refs/heads refs/remotes)" ]; then
   # Feature worktrees need a commit to branch from.
   NEW_CODE=yes
   SEED="$(mktemp -d)"
-  # An empty remote may use another object format than git's default.
+  # An empty remote may use another object format.
   git init --quiet -b "$MAIN" --object-format="$(git --git-dir="$CODE" rev-parse --show-object-format)" "$SEED"
   echo "# $NAME" > "$SEED/README.md"
   git -C "$SEED" add README.md
@@ -167,7 +170,7 @@ if [ -n "$CODE_REMOTE" ] && [ -z "$NEW_CODE" ]; then
 fi
 
 step "installing BMad Method $BMAD_REF with installer $INSTALLER"
-git init --quiet -b main "$ROOT"
+git init --quiet -b main --object-format="$FORMAT" "$ROOT"
 npx --yes "bmad-method@$INSTALLER" install --directory "$ROOT" --tools "$AGENTS" \
   --modules "core-tools#$BMAD_REF,method#$BMAD_REF" --yes --no-telemetry </dev/null
 # The installer only adds skills. This does what "bmad setup" does in a chat.
