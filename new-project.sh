@@ -137,29 +137,31 @@ trap 'echo "new-project.sh: failed while $STEP. To start over, delete $ROOT" >&2
 
 step "creating the code repo"
 mkdir -p "$ROOT/repos"
+# Git 3.0 uses a bare repo only if --git-dir names it, so don't use git -C here.
 if [ -n "$CODE_REMOTE" ]; then
   # Only the default branch: local copies of the others would go stale.
   git clone --bare --single-branch "$CODE_REMOTE" "$CODE"
   # A bare clone doesn't track remote branches until this is set.
-  git -C "$CODE" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-  git -C "$CODE" fetch origin
+  git --git-dir="$CODE" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  git --git-dir="$CODE" fetch origin
 else
   git init --quiet --bare -b main "$CODE"
 fi
-MAIN="$(git -C "$CODE" symbolic-ref --short HEAD)"
+MAIN="$(git --git-dir="$CODE" symbolic-ref --short HEAD)"
 NEW_CODE=''
-if [ -z "$(git -C "$CODE" for-each-ref refs/heads refs/remotes)" ]; then
+if [ -z "$(git --git-dir="$CODE" for-each-ref refs/heads refs/remotes)" ]; then
   # Feature worktrees need a commit to branch from.
   NEW_CODE=yes
   SEED="$(mktemp -d)"
-  git init --quiet -b "$MAIN" "$SEED"
+  # An empty remote may use another object format than git's default.
+  git init --quiet -b "$MAIN" --object-format="$(git --git-dir="$CODE" rev-parse --show-object-format)" "$SEED"
   echo "# $NAME" > "$SEED/README.md"
   git -C "$SEED" add README.md
   git -C "$SEED" commit --quiet -m "Initial commit"
-  git -C "$CODE" fetch --quiet "$SEED" "$MAIN:$MAIN"
+  git --git-dir="$CODE" fetch --quiet "$SEED" "$MAIN:$MAIN"
   rm -rf "$SEED"
 fi
-git -C "$CODE" worktree add "$MAIN" "$MAIN"
+git --git-dir="$CODE" worktree add "$CODE/$MAIN" "$MAIN"
 if [ -n "$CODE_REMOTE" ] && [ -z "$NEW_CODE" ]; then
   git -C "$CODE/$MAIN" branch --set-upstream-to="origin/$MAIN" "$MAIN"
 fi
@@ -209,7 +211,9 @@ git -C "$ROOT" commit --quiet -m "Set up planning repo with BMad Method $BMAD_VE
 git -C "$ROOT" config core.hooksPath .githooks
 
 step "indexing the docs in QMD"
-"$ROOT/scripts/update_qmd.sh"
+# The project is complete without the index, so a failure here isn't fatal.
+INDEXED=yes
+"$ROOT/scripts/update_qmd.sh" || INDEXED=''
 
 trap - ERR
 cat <<DONE
@@ -221,6 +225,10 @@ Created $ROOT
 
 Nothing was pushed. Next, from that directory:
 DONE
+if [ -z "$INDEXED" ]; then
+  echo "  - Finish the search index, which failed (see the error above):"
+  echo "      scripts/update_qmd.sh"
+fi
 if [ -z "$PLANNING_REMOTE" ] || [ -z "$CODE_REMOTE" ]; then
   echo "  - Create the missing remote repos, empty, and put their URLs in README.md"
 fi
@@ -229,11 +237,11 @@ echo "  - Push the planning repo:"
 echo "      git push -u origin main"
 if [ -n "$NEW_CODE" ]; then
   echo "  - Push the code repo:"
-  [ -n "$CODE_REMOTE" ] || echo "      git -C repos/$NAME.git remote add origin <code-repo-url>"
+  [ -n "$CODE_REMOTE" ] || echo "      git --git-dir=repos/$NAME.git remote add origin <code-repo-url>"
   echo "      git -C repos/$NAME.git/$MAIN push -u origin $MAIN"
 fi
 cat <<DONE
   - Start your coding agent there and say: hey bmad, where do I start?
   - Add a worktree for each feature:
-      git -C repos/$NAME.git worktree add --no-track -b <branch> <branch> $MAIN
+      git --git-dir=repos/$NAME.git worktree add --no-track -b <branch> repos/$NAME.git/<branch> $MAIN
 DONE

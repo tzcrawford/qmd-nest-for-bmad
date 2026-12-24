@@ -37,26 +37,32 @@ If a log and `_bmad-output/` disagree, `_bmad-output/` wins. Logs record what wa
 
 After changing anything in the table above, or doing work in `@@NAME@@`:
 1. Update `status.md` and `decisions.md` if they changed, then append to the log.
-2. Commit in this repo. The post-commit hook reindexes QMD. If it reports a failure, run `scripts/update_qmd.sh`.
+2. Commit in this repo. Other sessions may share this checkout, so name your own files instead of using `git add -A` or `git commit -a`:
+   ```bash
+   git add <files> && git commit -m "<message>" -- <files>
+   ```
+   - If git says that `index.lock` exists, another session is committing. Wait a few seconds and run the command again. Don't delete the lock.
+   - A hook reindexes QMD after each commit and pull. If it reports a failure, run `scripts/update_qmd.sh`.
 3. Don't push either repo, or merge into `@@NAME@@`'s `@@MAIN@@`, unless the user asks.
 
 In a plan or other read-only session, defer these steps until writes are allowed. If the session ends first, list the pending updates in your final message.
 
 ## Working on code
 
-Each feature gets its own branch and its own worktree, cut from local `@@MAIN@@`:
+Each feature gets its own branch and its own worktree, cut from local `@@MAIN@@`. Run these from this repo's root:
 ```bash
-git -C repos/@@NAME@@.git worktree add --no-track -b <branch> <branch> @@MAIN@@
+git --git-dir=repos/@@NAME@@.git worktree add --no-track -b <branch> repos/@@NAME@@.git/<branch> @@MAIN@@
 ```
 - If others push to `@@NAME@@`, first bring local `@@MAIN@@` up to date: `git -C repos/@@NAME@@.git/@@MAIN@@ pull --ff-only`.
 - To work on a branch that already exists on the remote, fetch it and open its worktree. `<folder>` is the branch name with any slash replaced by `-`:
   ```bash
-  git -C repos/@@NAME@@.git fetch origin
-  git -C repos/@@NAME@@.git worktree add --track -b <branch> <folder> origin/<branch>
+  git --git-dir=repos/@@NAME@@.git fetch origin
+  git --git-dir=repos/@@NAME@@.git worktree add --track -b <branch> repos/@@NAME@@.git/<folder> origin/<branch>
   ```
 - Name new branches without slashes. Worktrees sit beside git internals, so names like `hooks`, `info`, `logs`, `objects`, `refs`, or `worktrees` fail.
+- Name the code repo with `--git-dir`, as above. Git 3.0 will refuse `git -C repos/@@NAME@@.git`, because that is a bare repo. `git -C` works in a worktree.
 - Install dependencies in each new worktree. First push: `git push -u origin <branch>`.
-- After a branch is merged: `git -C repos/@@NAME@@.git worktree remove <branch>`, then `git -C repos/@@NAME@@.git branch -d <branch>`.
+- After a branch is merged: `git --git-dir=repos/@@NAME@@.git worktree remove repos/@@NAME@@.git/<branch>`, then `git --git-dir=repos/@@NAME@@.git branch -d <branch>`.
 - Run code edits, git checks, and builds from the worktree. A clean `git status` here says nothing about the code.
 - To build or review code with BMad, name the worktree in the request. `_bmad/custom/workspace.md` holds the rules its skills follow.
 - Run `git status` before editing, and don't sweep existing uncommitted changes into your commit.
@@ -70,5 +76,9 @@ Before planning or answering questions about past decisions, search QMD.
 - Use the MCP `query` tool if QMD's server was started in this repo. Its `status` tool should list `@@PLANNING@@`.
 - If it lists something else, or isn't configured, use `qmd search "<keywords>"`, then `qmd get` to retrieve the matching sources.
 - The first `query` on a machine can stall while about 2 GB of models download. `qmd search` is keyword-only and instant.
-- QMD indexes only `_bmad-output/` and `memory/`. Read other files here directly, and use file tools for code.
+- QMD indexes only `_bmad-output/` and `memory/`. Read other files here directly.
+- Code is kept out of QMD and out of this repo on purpose. Don't index it or commit it here. A text search from this repo's root skips it too, because `repos/` is git-ignored, so search inside the worktree:
+  ```bash
+  git -C repos/@@NAME@@.git/<branch> grep --untracked "<text>"
+  ```
 - A miss doesn't prove absence, especially in a small corpus. Check `ls memory _bmad-output` or grep before saying something isn't recorded.

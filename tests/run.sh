@@ -41,6 +41,7 @@ check_project() { # check_project ROOT NAME MAIN
   if git -C "$root" grep -n '@@[A-Z_]*@@' -- . ':!.claude' ':!.agents'; then fail "$name: unfilled placeholder"; fi
   [ "$(git -C "$root/repos/$name.git/$main" symbolic-ref --short HEAD)" = "$main" ] || fail "$name: no $main worktree"
   [ "$(git -C "$root" config core.hooksPath)" = .githooks ] || fail "$name: hook not enabled"
+  code_is_separate "$root" "$name"
 
   # BMad accepts the settings, and they reach every skill that touches code.
   out="$(uv run --no-cache "$root/_bmad/scripts/resolve_config.py" --project-root "$root" --check 2>&1 || true)"
@@ -59,6 +60,34 @@ check_project() { # check_project ROOT NAME MAIN
   done
 }
 
+code_is_separate() { # code_is_separate ROOT NAME: no code in the planning repo or in QMD
+  local indexed
+  [ -z "$(git -C "$1" ls-files repos)" ] || fail "$2: the planning repo tracks code"
+  indexed="$(cd "$1" && qmd ls "$2-planning")"
+  expect "$2: indexed docs" "$indexed" '/memory/.*project-setup.md'
+  if printf '%s\n' "$indexed" | grep 'qmd://' | grep -v -e "^ *qmd://$2-planning/memory/" -e " qmd://$2-planning/memory/" -e " qmd://$2-planning/_bmad-output/"; then
+    fail "$2: QMD indexed something else"
+  fi
+}
+
+block() { # block FILE TEXT: the first bash block after the line with TEXT, unindented
+  awk -v text="$2" '
+    index($0, text) { found = 1 }
+    found && inside && /^ *```$/ { exit }
+    found && inside { sub(/^ +/, ""); print }
+    found && /^ *```bash$/ { inside = 1 }' "$1"
+}
+inline() { # inline FILE TEXT: the git commands inside the line with TEXT
+  grep -F -- "$2" "$1" | grep -o '`git [^`]*`' | tr -d '`'
+}
+follow() { # follow DIR SED_SCRIPT: runs the commands on stdin in DIR, after filling them in
+  local commands
+  commands="$(sed "$2")"
+  [ -n "$commands" ] || fail "no commands found to follow in $1"
+  printf '%s\n' "$commands" > "$WORK/follow.sh"
+  (cd "$1" && bash -e "$WORK/follow.sh") || fail "these documented commands failed: $commands"
+}
+
 case_new() { # no remotes: everything starts locally
   setup_case new
   # Another QMD project, whose update command must never run.
@@ -72,11 +101,12 @@ case_new() { # no remotes: everything starts locally
   check_project "$root" demo main
 
   # A feature worktree finds the planning repo's BMad, and reviews see only code.
-  git -C "$root/repos/demo.git" worktree add --quiet --no-track -b feature feature main
+  git --git-dir="$root/repos/demo.git" worktree add --quiet --no-track -b feature "$root/repos/demo.git/feature" main
   tree="$root/repos/demo.git/feature"
   out="$(cd "$tree" && uv run --no-cache "$root/_bmad/scripts/resolve_config.py" --key core.project_name --key core.output_folder)"
   expect "config from a worktree" "$out" '"demo"'
   echo 'print("hi")' > "$tree/app.py"
+  expect "text search in a worktree" "$(block "$root/AGENTS.md" 'Code is kept out of QMD' | sed -e 's|<branch>|feature|' -e 's|<text>|print|' | (cd "$root" && bash -e))" '^app.py:'
   out="$(cd "$root" && uv run --no-cache .claude/skills/bmad-code-review/scripts/stage_review.py stage --project-root "$tree" --mode change --untracked)"
   expect "review staging" "$out" 'app.py'
   staging="$(printf '%s\n' "$out" | sed -n 's/.*"staging_dir": "\([^"]*\)".*/\1/p')"
@@ -152,8 +182,7 @@ case_existing() { # an existing code repo whose default branch isn't main
   git -C src add b.txt
   git -C src commit --quiet -m two
   git -C src push --quiet origin team/other
-  documented_branch_steps "$root" > branch.sh
-  (cd "$root" && bash -e "$WORK/branch.sh")
+  block "$root/AGENTS.md" 'already exists on the remote' | follow "$root" "$OTHER_BRANCH"
   [ -f "$root/repos/full.git/team-other/b.txt" ] || fail "existing branch opened at an old commit"
   expect "existing branch upstream" "$(git -C "$root/repos/full.git/team-other" status -sb)" '^## team/other\.\.\.origin/team/other$'
 
@@ -168,7 +197,7 @@ case_existing() { # an existing code repo whose default branch isn't main
 
   # A moved project works again after the README's steps.
   mv full-planning moved
-  git -C moved/repos/full.git worktree repair "$PWD/moved/repos/full.git/trunk"
+  inline moved/README.md 'If you move or rename' | follow moved "s|<absolute-path-to-each-worktree>|$PWD/moved/repos/full.git/trunk|"
   rm -rf moved/.qmd
   moved/scripts/update_qmd.sh
   git -C moved/repos/full.git/trunk status >/dev/null || fail "moved worktree is broken"
@@ -177,14 +206,12 @@ case_existing() { # an existing code repo whose default branch isn't main
   # If the remote's default branch is missing, don't start an unrelated history.
   git -C "$WORK/code.git" symbolic-ref HEAD refs/heads/gone
   refused "missing default branch" 'failed while creating the code repo' broken --code-remote "$WORK/code.git"
-  [ -z "$(git -C broken-planning/repos/broken.git for-each-ref refs/heads)" ] || fail "made a starter commit beside existing branches"
+  [ -z "$(git --git-dir=broken-planning/repos/broken.git for-each-ref refs/heads)" ] || fail "made a starter commit beside existing branches"
 }
 only_trunk() { # only_trunk BARE_REPO
-  [ "$(git -C "$1" for-each-ref --format='%(refname)' refs/heads)" = refs/heads/trunk ] || fail "$1 has extra local branches"
+  [ "$(git --git-dir="$1" for-each-ref --format='%(refname)' refs/heads)" = refs/heads/trunk ] || fail "$1 has extra local branches"
 }
-documented_branch_steps() { # the steps in the generated AGENTS.md, for branch team/other
-  sed -n '/already exists on the remote/,/^  ```$/p' "$1/AGENTS.md" | sed -e '1,2d' -e '/^  ```$/d' -e 's|<branch>|team/other|g' -e 's|<folder>|team-other|g'
-}
+OTHER_BRANCH='s|<branch>|team/other|g; s|<folder>|team-other|g'
 
 case_empty() { # a code remote with no commits yet, and two agents
   setup_case empty
@@ -228,11 +255,165 @@ case_early() { # mistakes are caught before anything is created
   create paths --dir out --code-remote ./code.git --planning-remote planning.git --agents 'Claude Code'
   root="$WORK/out/paths-planning"
   check_project "$root" paths main
-  [ "$(git -C "$root/repos/paths.git" remote get-url origin)" = "$WORK/code.git" ] || fail "the code remote isn't absolute"
+  [ "$(git --git-dir="$root/repos/paths.git" remote get-url origin)" = "$WORK/code.git" ] || fail "the code remote isn't absolute"
   [ "$(git -C "$root" remote get-url origin)" = "$WORK/planning.git" ] || fail "the planning remote isn't absolute"
   expect "code path in README" "$(cat "$root/README.md")" "git clone --bare --single-branch $WORK/code.git "
   expect "planning path in README" "$(cat "$root/README.md")" "git clone $WORK/planning.git "
   git -C "$root" push --quiet -u origin main
+}
+
+git3_defaults() { # what Git's BreakingChanges page plans for 3.0. Older versions ignore these
+  git config --global safe.bareRepository explicit
+  export GIT_DEFAULT_HASH=sha256 GIT_DEFAULT_REF_FORMAT=reftable
+}
+
+case_git3() { # Git 3.0's defaults, with an existing code repo: every documented command
+  setup_case git3
+  git init --quiet -b main src
+  echo hi > src/a.txt
+  git -C src add a.txt
+  git -C src commit --quiet -m one
+  git -C src branch team/other
+  git -C src branch their-branch
+  git clone --quiet --bare src code.git
+  git init --quiet --bare -b main planning.git
+  git3_defaults
+  if git -C code.git rev-parse >/dev/null 2>&1; then echo "note: this git is too old for safe.bareRepository"; fi
+  create app --code-remote "$WORK/code.git"
+  local root="$WORK/app-planning" code name
+  code="$root/repos/app.git"
+  check_project "$root" app main
+
+  # README.md, whose example is called my-app
+  name='s|my-app|app|g'
+  block "$REPO/README.md" '**Start a feature.**' | follow "$root" "$name"
+  [ -f "$code/new-login/a.txt" ] || fail "no worktree for a new feature"
+  block "$REPO/README.md" '**Open a branch that already exists' | follow "$root" "$name"
+  expect "a teammate's branch" "$(git -C "$code/their-branch" status -sb)" 'origin/their-branch'
+  block "$REPO/README.md" '**Search the code.**' | follow "$root" "$name; s|session|hi|"
+  block "$REPO/README.md" '**Clean up after a merge:**' | follow "$root" "$name"
+  [ ! -e "$code/new-login" ] || fail "the feature's worktree is still there"
+
+  # The generated AGENTS.md
+  block "$root/AGENTS.md" 'Each feature gets its own branch' | follow "$root" 's|<branch>|two|g'
+  block "$root/AGENTS.md" 'already exists on the remote' | follow "$root" "$OTHER_BRANCH"
+  inline "$root/AGENTS.md" 'first bring local' | follow "$root" ''
+  inline "$root/AGENTS.md" 'After a branch is merged' | follow "$root" 's|<branch>|two|g'
+  [ -d "$code/team-other" ] && [ ! -e "$code/two" ] || fail "AGENTS.md's worktree commands went wrong"
+
+  # The generated workspace.md: its two commands for new branches, then the one for existing ones
+  git --git-dir="$code" worktree remove "$code/team-other"
+  git --git-dir="$code" branch --quiet -D team/other
+  inline "$root/_bmad/custom/workspace.md" '**Creating it:**' > creating
+  expect "workspace.md commands" "$(wc -l < creating)" '^ *3$'
+  sed -n 1p creating | follow "$root" "s|{project-root}|$root|g; s|<branch>|three|g"
+  sed 1d creating | follow "$root" "s|{project-root}|$root|g; $OTHER_BRANCH"
+  [ -d "$code/three" ] && [ -d "$code/team-other" ] || fail "workspace.md's worktree commands went wrong"
+
+  # The generated README.md, on another machine and after a move
+  git init --quiet --bare -b main copy.git
+  git -C "$root" push --quiet "$WORK/copy.git" main 2>/dev/null || fail "can't push the planning repo"
+  mkdir machine2
+  block "$root/README.md" 'Setup on another machine' | follow machine2 "s|<planning-repo-url>|$WORK/copy.git|"
+  mv machine2/app-planning moved
+  inline moved/README.md 'If you move or rename' | follow moved "s|<absolute-path-to-each-worktree>|$WORK/moved/repos/app.git/main|"
+  git -C moved/repos/app.git/main status >/dev/null || fail "moved worktree is broken"
+}
+
+case_git3new() { # Git 3.0's defaults, starting from nothing and from an empty remote
+  setup_case git3new
+  git init --quiet --bare -b main --object-format=sha1 code.git
+  git3_defaults
+  create fresh
+  check_project "$WORK/fresh-planning" fresh main
+  create blank --code-remote "$WORK/code.git"
+  check_project "$WORK/blank-planning" blank main
+  git -C "$WORK/blank-planning/repos/blank.git/main" push --quiet -u origin main || fail "can't push to the empty remote"
+}
+
+case_team() { # a teammate pulls, and two sessions commit at once
+  setup_case team
+  git init --quiet --bare -b main planning.git
+  create team --planning-remote "$WORK/planning.git"
+  local root="$WORK/team-planning" round session sessions
+  git -C "$root" push --quiet -u origin main
+  git clone --quiet planning.git mate
+  (cd mate && scripts/update_qmd.sh && git config core.hooksPath .githooks)
+
+  note "$root" quokka
+  git -C "$root" push --quiet
+  git -C mate pull --quiet --ff-only
+  found mate quokka "a fast-forward pull"
+
+  note "$root" wombat
+  git -C "$root" push --quiet
+  note mate numbat
+  git -C mate pull --quiet --no-rebase --no-edit
+  found mate wombat "a merge pull"
+  git -C mate push --quiet
+
+  git -C "$root" pull --quiet --ff-only
+  note "$root" bilby
+  git -C "$root" push --quiet
+  note mate potoroo
+  git -C mate pull --quiet --rebase
+  found mate bilby "a rebase pull"
+  found mate potoroo "a rebase pull, for the teammate's own note"
+
+  # Two sessions commit at once, as AGENTS.md says. The first round runs the
+  # hook too. The others skip it, because it leaves less time for a collision.
+  block "$root/AGENTS.md" 'Commit in this repo.' > commit.txt
+  for round in 0 1 2 3 4 5 6 7 8 9; do
+    sessions=''
+    for session in a b; do
+      echo "# session$session$round" > "$root/memory/2000-02-0$round-$session.md"
+      commit_as_documented "$root" "memory/2000-02-0$round-$session.md" "round-$session$round" &
+      sessions="$sessions $!"
+    done
+    for session in $sessions; do wait "$session" || fail "a session couldn't commit"; done
+    git -C "$root" config core.hooksPath /dev/null
+  done
+  for session in a b; do
+    found "$root" "session${session}0" "two commits at once"
+    for round in 0 1 2 3 4 5 6 7 8 9; do
+      [ "$(git -C "$root" log --format= --name-only --grep="^round-$session$round\$")" = "memory/2000-02-0$round-$session.md" ] ||
+        fail "the commit round-$session$round has other files, or is missing"
+    done
+  done
+  [ -z "$(git -C "$root" status --porcelain)" ] || fail "something wasn't committed"
+}
+note() { # note ROOT WORD: commits a note with WORD in it
+  printf '# Note\n\n%s\n' "$2" > "$1/memory/2000-01-01-$2.md"
+  git -C "$1" add memory
+  git -C "$1" commit --quiet -m "Add $2"
+}
+found() { # found ROOT WORD WHEN
+  expect "search after $3" "$(cd "$1" && qmd search "$2")" "$2"
+}
+commit_as_documented() { # commit_as_documented ROOT FILE MESSAGE
+  sed -e "s|<files>|$2|g" -e "s|<message>|$3|" commit.txt > "commit-$3.sh"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if (cd "$1" && bash -e "$WORK/commit-$3.sh") 2> "commit-$3.err"; then return 0; fi
+    grep 'index.lock' "commit-$3.err" >/dev/null || { cat "commit-$3.err"; return 1; }
+    sleep 0.$((RANDOM % 5 + 1))
+  done
+  return 1
+}
+
+case_noindex() { # the search index can't be finished: the project is still good
+  setup_case noindex
+  mkdir bin
+  printf '#!/bin/sh\n[ "$1" != embed ] || { echo "no model" >&2; exit 1; }\nexec "%s" "$@"\n' "$(command -v qmd)" > bin/qmd
+  chmod +x bin/qmd
+  local out root="$WORK/half-planning" real_path=$PATH
+  PATH="$WORK/bin:$PATH"
+  out="$(create half 2>&1)" || fail "a failed index made the whole run fail: $out"
+  PATH=$real_path
+  expect "project reported" "$out" "^Created $root\$"
+  expect "how to finish" "$out" '^ *scripts/update_qmd.sh$'
+  case "$out" in *"To start over"*|*delete*) fail "the user is told to delete a good project" ;; esac
+  (cd "$root" && scripts/update_qmd.sh) || fail "the printed command doesn't finish the index"
+  check_project "$root" half main
 }
 
 if [ $# -eq 2 ] && [ "$1" = --case ]; then
@@ -244,7 +425,7 @@ TMP_ROOT="$(mktemp -d)"
 export TMP_ROOT TEST_BASH BMAD_REF
 trap 'rm -rf "$TMP_ROOT"' EXIT
 pids='' failed=0
-for name in new existing empty early; do
+for name in new existing empty early git3 git3new team noindex; do
   bash "${BASH_SOURCE[0]}" --case "$name" > "$TMP_ROOT/$name.log" 2>&1 &
   pids="$pids $name:$!"
 done

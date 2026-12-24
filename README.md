@@ -4,7 +4,7 @@ Start a project with its plans in one git repo and its code in another, nested i
 
 - **Planning with the [BMad Method](https://github.com/bmad-code-org/BMAD-METHOD) v7:** its skills, plus settings that point them at your code.
 - **A git worktree for each feature:** the code repo is a bare clone, so several features can be open side by side.
-- **Search over your docs with [QMD](https://github.com/tobi/qmd):** a local index of your decisions, plans and logs, updated on every commit.
+- **Search over your docs with [QMD](https://github.com/tobi/qmd):** a local index of your decisions, plans and logs, updated on every commit and pull.
 - **Agent instructions:** an `AGENTS.md` that says where knowledge goes and how to work across the two repos.
 
 ```text
@@ -16,7 +16,7 @@ my-app-planning/                 planning repo: start your coding agent here
 │   └── ...                      plans, specs and tickets from BMad
 ├── memory/                      dated work logs, indexed by QMD
 ├── _bmad/custom/workspace.md    tells BMad which repo is which
-├── scripts/update_qmd.sh        reindexes the docs; a git hook runs it
+├── scripts/update_qmd.sh        reindexes the docs; git hooks run it
 ├── .qmd/                        the search index, ignored by git
 └── repos/                       ignored by the planning repo
     └── my-app.git/              bare clone of the code repo
@@ -43,7 +43,7 @@ BMad recommends this kind of layout. For work across several repos, [its help](h
 | Separate planning repo | Advice in its help. Its agents can create one for its output folder | One repo for the output, BMad's skills and settings, and the work logs, created from the start |
 | Bare code repo with worktrees | Advice in its help. Its tools find their settings from inside a worktree, and can use temporary worktrees for large builds | The bare repo, a first worktree, and commands for the rest |
 | Telling skills which repo is which | A settings file for rules like this | The rules, already written |
-| Searching your own plans and decisions | A setting to register a search tool | QMD, set up, registered, and updated on every commit |
+| Searching your own plans and decisions | A setting to register a search tool | QMD, set up, registered, and updated on every commit and pull |
 | Status, decisions and work logs | Tickets, build results and run logs | `status.md`, `decisions.md`, `memory/`, and rules for using them |
 
 This was checked against BMad Method v7.3.0. The advice is about the layout: BMad doesn't recommend or endorse this project.
@@ -100,17 +100,17 @@ Run these from the planning repo.
 **Start a feature.** Each one gets its own branch and folder:
 
 ```bash
-git -C repos/my-app.git worktree add --no-track -b new-login new-login main
+git --git-dir=repos/my-app.git worktree add --no-track -b new-login repos/my-app.git/new-login main
 ```
 
 **Open a branch that already exists on the remote**, such as a teammate's:
 
 ```bash
-git -C repos/my-app.git fetch origin
-git -C repos/my-app.git worktree add --track -b their-branch their-branch origin/their-branch
+git --git-dir=repos/my-app.git fetch origin
+git --git-dir=repos/my-app.git worktree add --track -b their-branch repos/my-app.git/their-branch origin/their-branch
 ```
 
-The first `their-branch` is the branch and the second is its folder. If the branch name has a slash, such as `fix/login`, give the folder another name, such as `fix-login`.
+If the branch name has a slash, such as `fix/login`, give the folder another name, such as `repos/my-app.git/fix-login`.
 
 **Build it.** Name the worktree in your request, for example: "Build story 1.2 in the `new-login` worktree". BMad commits code there, and keeps tickets and results in the planning repo.
 
@@ -121,11 +121,17 @@ qmd search "login session length"       # keywords, instant
 qmd query "why did we drop passwords?"  # by meaning; first use downloads about 2 GB
 ```
 
+**Search the code.** It's kept out of QMD and out of the planning repo on purpose, so search inside a worktree:
+
+```bash
+git -C repos/my-app.git/main grep "session"
+```
+
 **Clean up after a merge:**
 
 ```bash
-git -C repos/my-app.git worktree remove new-login
-git -C repos/my-app.git branch -d new-login
+git --git-dir=repos/my-app.git worktree remove repos/my-app.git/new-login
+git --git-dir=repos/my-app.git branch -d new-login
 ```
 
 The generated `README.md` covers setting up the same project on another machine, and moving it to another folder.
@@ -152,8 +158,9 @@ Then ask your agent to run `bmad setup`. If the installer said "installed, with 
 
 ## Good to know
 
-- The post-commit hook reindexes before the commit command returns. This takes a few seconds, or longer after large changes.
+- Git hooks reindex before a commit or pull command returns. This takes a few seconds, or longer after large changes.
 - Each project has its own QMD index, so commits don't reindex your other projects, and searches don't find them. Start QMD's MCP server (`qmd mcp`) in the planning repo so that it serves this index.
+- The code repo is bare, and Git 3.0 will refuse to use a bare repo unless `--git-dir` names it. That's why the commands here use `--git-dir`. Inside a worktree, git works as usual.
 - If the code repo has a `.qmd/` index of its own, QMD uses that one inside the worktrees. Search from the planning repo's root instead.
 - Only the code repo's default branch is cloned as a local branch. The others are available as `origin/<branch>`.
 - Remote URLs are written to the generated `README.md`, which is why URLs with credentials are refused. Use SSH or a [git credential helper](https://git-scm.com/docs/gitcredentials).
@@ -167,7 +174,7 @@ Then ask your agent to run `bmad setup`. If the installer said "installed, with 
 tests/run.sh
 ```
 
-This creates real projects in a temporary folder and checks them, with its own git identity and QMD settings. It needs network access and takes under a minute once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`.
+This creates real projects in a temporary folder and checks them, with its own git identity and QMD settings. It needs network access and takes a minute or two once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`.
 
 ## License
 

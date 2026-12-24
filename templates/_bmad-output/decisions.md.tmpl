@@ -8,6 +8,6 @@ Newest first. Mark reversals rather than deleting entries.
 - **Rejected:** A `docs/` folder in the code repo, which mixes planning commits into the code history.
 
 ## @@DATE@@: QMD indexes only `_bmad-output/` and `memory/`
-- **Decision:** Current state lives in `status.md`, decisions here, and history in dated logs in `memory/`. QMD indexes those two folders after each commit, into this project's own index in the git-ignored `.qmd/`.
+- **Decision:** Current state lives in `status.md`, decisions here, and history in dated logs in `memory/`. QMD indexes those two folders after each commit and pull, into this project's own index in the git-ignored `.qmd/`.
 - **Why:** Searches return project knowledge only. Append-only logs can't show current state, so status has its own file. A separate index means that a commit here never reindexes other projects.
-- **Rejected:** Indexing all markdown, which picks up BMad's own files.
+- **Rejected:** Indexing all markdown, which picks up BMad's own files. Indexing the code, which is searched in its worktrees instead.
