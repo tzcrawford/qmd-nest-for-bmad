@@ -18,21 +18,19 @@ permissions:
 jobs:
   test:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.name == 'macOS' && 'macos-15-intel' || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Linux, os: ubuntu-latest, bash: bash, jobs: 4 }
-          # The bash 3.2 that macOS ships, not a newer one from Homebrew.
-          # Intel, because GitHub often has no free Mac with an Apple chip.
-          - { name: macOS, os: macos-15-intel, bash: /bin/bash, jobs: 2 }
+        # A change waits only for Linux. The weekly run and runs started by hand add
+        # macOS, on Intel, because GitHub often has no free Mac with an Apple chip.
+        name: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["Linux"]' || '["Linux", "macOS"]') }}
     env:
       QMD_VERSION: 2.9.0 # the version in README.md
       QMD_FORCE_CPU: 1 # these machines have no usable GPU
-      TEST_BASH: ${{ matrix.bash }}
-      TEST_JOBS: ${{ matrix.jobs }}
+      TEST_BASH: ${{ matrix.name == 'macOS' && '/bin/bash' || 'bash' }} # macOS's own bash 3.2
+      TEST_JOBS: ${{ matrix.name == 'macOS' && 2 || 4 }}
       BMAD_REF: ${{ inputs.bmad_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
