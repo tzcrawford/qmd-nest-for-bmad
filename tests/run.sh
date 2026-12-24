@@ -1,29 +1,37 @@
 #!/usr/bin/env bash
 # End-to-end tests: create real projects in a temp folder and check them.
-# Uses its own git identity and QMD index. Needs network access for BMad.
+# Uses its own git identity and QMD settings. Needs network access for BMad.
 #   tests/run.sh                    all cases, in parallel
 #   TEST_BASH=/path/to/bash ...     run new-project.sh with another bash
 #   BMAD_REF=main ...               test another BMad Method release or branch
+#                                   (default: the one new-project.sh defaults to)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_BASH="${TEST_BASH:-bash}"
-BMAD_REF="${BMAD_REF:-v7.3.0}"
+BMAD_REF="${BMAD_REF:-}"
 MODELS="${XDG_CACHE_HOME:-$HOME/.cache}/qmd/models"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 expect() { # expect DESCRIPTION TEXT PATTERN
   printf '%s\n' "$2" | grep -- "$3" >/dev/null || fail "$1: expected '$3' in: $2"
 }
-create() { "$TEST_BASH" "$REPO/new-project.sh" "$@" --bmad-ref "$BMAD_REF"; }
+create() { "$TEST_BASH" "$REPO/new-project.sh" "$@" ${BMAD_REF:+--bmad-ref "$BMAD_REF"}; }
+refused() { # refused DESCRIPTION PATTERN ARGS...: exits non-zero with PATTERN
+  local what=$1 pattern=$2
+  shift 2
+  if OUT="$(create "$@" 2>&1)"; then fail "$what: not refused"; fi
+  expect "$what" "$OUT" "$pattern"
+}
 
-setup_case() { # an empty folder, git identity and QMD index for one case
+setup_case() { # an empty folder, git identity and QMD settings for one case
   WORK="$TMP/$1"
   mkdir -p "$WORK/home/cache/qmd" "$WORK/home/config" "$MODELS"
   ln -s "$MODELS" "$WORK/home/cache/qmd/models" # don't download models again
   printf '[user]\n\tname = Test\n\temail = test@example.invalid\n' > "$WORK/home/gitconfig"
   export GIT_CONFIG_GLOBAL="$WORK/home/gitconfig"
   export XDG_CACHE_HOME="$WORK/home/cache" XDG_CONFIG_HOME="$WORK/home/config"
+  unset QMD_CONFIG_DIR INDEX_PATH # they would override the two above
   cd "$WORK"
 }
 
@@ -53,8 +61,14 @@ check_project() { # check_project ROOT NAME MAIN
 
 case_new() { # no remotes: everything starts locally
   setup_case new
-  create demo
-  local root="$WORK/demo-planning" tree out staging
+  # Another QMD project, whose update command must never run.
+  mkdir notes
+  echo '# Notes' > notes/a.md
+  qmd collection add "$WORK/notes" --name notes
+  qmd collection update-cmd notes "touch '$WORK/other-project-updated'"
+  create demo > create.log 2>&1 || { cat create.log; fail "create failed"; }
+  cat create.log
+  local root="$WORK/demo-planning" tree out staging url option
   check_project "$root" demo main
 
   # A feature worktree finds the planning repo's BMad, and reviews see only code.
@@ -73,17 +87,46 @@ case_new() { # no remotes: everything starts locally
   printf '# Note\n\nquokka marmalade\n' > "$root/memory/2000-01-01-note.md"
   git -C "$root" add memory
   git -C "$root" commit --quiet -m "Add note"
-  expect "search after commit" "$(qmd search quokka -c demo-planning)" '2000-01-01-note.md'
+  expect "search after commit" "$(cd "$root" && qmd search quokka)" '2000-01-01-note.md'
+  expect "search from a worktree" "$(cd "$tree" && qmd search quokka)" '2000-01-01-note.md'
+
+  # QMD's MCP server, started in the planning repo, serves only this project.
+  out="$(cd "$root" && printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}' | qmd mcp 2>/dev/null)"
+  expect "MCP status" "$out" 'Collections: 1\\n *- demo-planning:'
+
+  # Neither creating the project nor committing in it touched the other one.
+  [ ! -e other-project-updated ] || fail "another QMD project's update command ran"
+  expect "global index" "$(qmd collection list)" 'Collections (1)'
+  qmd update # the check above means something only if the command works
+  [ -e other-project-updated ] || fail "the other project's update command never runs"
+
+  # The default run uses the installer of the default release.
+  if [ -z "$BMAD_REF" ]; then
+    expect "BMad release" "$(cat create.log)" 'installing BMad Method v7.3.0 with installer 7.3.0'
+    expect "BMad skills" "$(cat "$root/skills-lock.json")" '"ref": "v7.3.0"'
+  fi
 
   # Refusals leave nothing behind.
-  expect "existing folder" "$(create demo 2>&1 || true)" 'already exists'
+  refused "existing folder" 'already exists' demo
   mkdir elsewhere
-  expect "existing collection" "$(create demo --dir elsewhere 2>&1 || true)" 'already has a collection'
-  expect "inside a repo" "$(create other --dir "$root" 2>&1 || true)" 'inside another git repo'
-  expect "bad name" "$(create Bad.Name 2>&1 || true)" 'must be lowercase'
+  refused "inside a repo" 'inside another git repo' other --dir "$root"
+  refused "bad name" 'must be lowercase' Bad.Name --dir elsewhere
   expect "missing value" "$("$TEST_BASH" "$REPO/new-project.sh" x --dir 2>&1 || true)" 'needs a value'
-  expect "old BMad" "$("$TEST_BASH" "$REPO/new-project.sh" x --bmad-ref v6.12.4 2>&1 || true)" 'too old'
-  [ -z "$(ls elsewhere)" ] || fail "a refused run left files behind"
+  expect "old BMad" "$("$TEST_BASH" "$REPO/new-project.sh" x --dir elsewhere --bmad-ref v6.12.4 2>&1 || true)" 'too old'
+  for url in https://user:FAKE@example.invalid/p.git https://FAKE@example.invalid/p.git HTTP://user:FAKE@example.invalid https://user:p/FAKE@example.invalid/p.git; do
+    for option in --code-remote --planning-remote; do
+      refused "credentials in $option" "$option URL has a username, password or token" leaky --dir elsewhere "$option" "$url"
+      case "$OUT" in *FAKE*) fail "the error for $option shows the credentials" ;; esac
+    done
+  done
+  # An @ in the path and a port aren't credentials: these get as far as the name check.
+  for url in https://example.invalid/@you/p.git https://example.invalid:8443/p.git 'https://[::1]:8443/p.git' ssh://git@example.invalid/p.git; do
+    refused "allowed URL $url" 'must be lowercase' Bad.Name --dir elsewhere --planning-remote "$url"
+  done
+  [ -z "$(ls -A elsewhere)" ] || fail "a refused run left files behind"
 }
 
 case_existing() { # an existing code repo whose default branch isn't main
@@ -92,33 +135,63 @@ case_existing() { # an existing code repo whose default branch isn't main
   echo hi > src/a.txt
   git -C src add a.txt
   git -C src commit --quiet -m one
-  git -C src branch other
+  git -C src branch team/other
   git clone --quiet --bare src code.git
+  git -C src remote add origin "$WORK/code.git"
   git init --quiet --bare -b main planning.git
   create full --code-remote "$WORK/code.git" --planning-remote "$WORK/planning.git"
   local root="$WORK/full-planning"
   check_project "$root" full trunk
   expect "upstream" "$(git -C "$root/repos/full.git/trunk" status -sb)" 'origin/trunk'
   git -C "$root" push --quiet -u origin main
+  only_trunk "$root/repos/full.git"
 
-  # The generated README works on another machine (here, another folder and index).
+  # A branch that moved on the remote opens at its latest commit.
+  git -C src checkout --quiet team/other
+  echo new > src/b.txt
+  git -C src add b.txt
+  git -C src commit --quiet -m two
+  git -C src push --quiet origin team/other
+  documented_branch_steps "$root" > branch.sh
+  (cd "$root" && bash -e "$WORK/branch.sh")
+  [ -f "$root/repos/full.git/team-other/b.txt" ] || fail "existing branch opened at an old commit"
+  expect "existing branch upstream" "$(git -C "$root/repos/full.git/team-other" status -sb)" '^## team/other\.\.\.origin/team/other$'
+
+  # The generated README works on another machine (here, another folder).
   mkdir machine2
   cd machine2
-  export XDG_CACHE_HOME="$WORK/home/cache2"
-  mkdir -p "$XDG_CACHE_HOME/qmd"
-  ln -s "$MODELS" "$XDG_CACHE_HOME/qmd/models"
-  export QMD_CONFIG_DIR="$WORK/home/config2"
   sed -n '/^```bash/,/^```/p' "$root/README.md" | sed '/^```/d' > setup.sh
   bash -e setup.sh
   [ -f full-planning/repos/full.git/trunk/a.txt ] || fail "README setup did not check out the code"
-  expect "search on another machine" "$(qmd search worktree -c full-planning)" 'full-planning/'
+  only_trunk full-planning/repos/full.git
+  expect "search on another machine" "$(cd full-planning && qmd search worktree)" 'full-planning/'
+
+  # A moved project works again after the README's steps.
+  mv full-planning moved
+  git -C moved/repos/full.git worktree repair "$PWD/moved/repos/full.git/trunk"
+  rm -rf moved/.qmd
+  moved/scripts/update_qmd.sh
+  git -C moved/repos/full.git/trunk status >/dev/null || fail "moved worktree is broken"
+  expect "index after a move" "$(cd moved && qmd collection show full-planning)" "$PWD/moved"
+
+  # If the remote's default branch is missing, don't start an unrelated history.
+  git -C "$WORK/code.git" symbolic-ref HEAD refs/heads/gone
+  refused "missing default branch" 'failed while creating the code repo' broken --code-remote "$WORK/code.git"
+  [ -z "$(git -C broken-planning/repos/broken.git for-each-ref refs/heads)" ] || fail "made a starter commit beside existing branches"
+}
+only_trunk() { # only_trunk BARE_REPO
+  [ "$(git -C "$1" for-each-ref --format='%(refname)' refs/heads)" = refs/heads/trunk ] || fail "$1 has extra local branches"
+}
+documented_branch_steps() { # the steps in the generated AGENTS.md, for branch team/other
+  sed -n '/already exists on the remote/,/^  ```$/p' "$1/AGENTS.md" | sed -e '1,2d' -e '/^  ```$/d' -e 's|<branch>|team/other|g' -e 's|<folder>|team-other|g'
 }
 
 case_empty() { # a code remote with no commits yet, and two agents
   setup_case empty
   git init --quiet --bare -b main code.git
-  create blank --code-remote "$WORK/code.git" --agents claude-code,codex
+  create blank --code-remote "$WORK/code.git" --planning-remote git@example.invalid:you/p.git --agents claude-code,codex
   check_project "$WORK/blank-planning" blank main
+  expect "SSH remote" "$(git -C "$WORK/blank-planning" remote get-url origin)" '^git@example.invalid:you/p.git$'
   git -C "$WORK/blank-planning/repos/blank.git/main" push --quiet -u origin main
 }
 

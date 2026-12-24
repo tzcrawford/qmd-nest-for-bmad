@@ -17,13 +17,31 @@ Options:
   --planning-remote URL  Set as origin of the planning repo
   --agents LIST          Coding agents that get the BMad skills, comma-separated
                          (default: claude-code). For all IDs, run:
-                         npx bmad-method@7 --list-tools
+                         npx bmad-method@7.3.0 --list-tools
   --bmad-ref REF         BMad Method v7 release tag or branch (default: v7.3.0,
-                         the version this was tested with)
+                         the version this was tested with). A release tag also
+                         selects the installer of that version, if npm has it.
   -h, --help             Show this help
+
+An http or https remote URL can't contain a username, password or token.
 USAGE
 }
 die() { echo "new-project.sh: $*" >&2; exit 1; }
+refuse_credentials() { # refuse_credentials OPTION URL
+  local host
+  case "$2" in
+    [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*) ;;
+    *) return 0 ;;
+  esac
+  host=${2#*://}
+  host=${host%%[/?#]*}
+  host=${host#\[*\]} # an IPv6 address
+  # The URL ends up in the committed README.md. Don't print it here either.
+  # Text after a colon that isn't a port is a password with a / ? or # in it.
+  case "$host" in
+    *@*|*:*[!0-9]*) die "the $1 URL has a username, password or token in it. Remove it, and use a git credential helper or an SSH URL" ;;
+  esac
+}
 
 NAME='' DIR=. CODE_REMOTE='' PLANNING_REMOTE='' AGENTS=claude-code BMAD_REF=v7.3.0
 while [ $# -gt 0 ]; do
@@ -44,6 +62,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+refuse_credentials --code-remote "$CODE_REMOTE"
+refuse_credentials --planning-remote "$PLANNING_REMOTE"
 [ -n "$NAME" ] || { usage >&2; exit 1; }
 case "$NAME" in
   [!a-z0-9]*|*[!a-z0-9_-]*) die "NAME must be lowercase letters, digits, - and _" ;;
@@ -52,6 +72,14 @@ case "$BMAD_REF" in v[0-6].*) die "BMad Method $BMAD_REF is too old; v7 is requi
 for tool in git npx uv qmd; do
   command -v "$tool" >/dev/null || die "$tool is not installed (see Requirements in README.md)"
 done
+# Use the installer of the same release. Branches, and the few releases without
+# an installer on npm, get the tested one.
+INSTALLER=7.3.0
+case "$BMAD_REF" in
+  "v$INSTALLER") ;;
+  v[0-9]*.[0-9]*.[0-9]*)
+    if npm view "bmad-method@${BMAD_REF#v}" version >/dev/null 2>&1; then INSTALLER=${BMAD_REF#v}; fi ;;
+esac
 git var GIT_COMMITTER_IDENT >/dev/null 2>&1 || die "set git's user.name and user.email first"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -63,18 +91,16 @@ CODE="$ROOT/repos/$NAME.git"
 if [ "$(git -C "$DIR" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
   die "$DIR is inside another git repo; choose a different --dir"
 fi
-if qmd collection show "$PLANNING" >/dev/null 2>&1; then
-  die "QMD already has a collection named $PLANNING"
-fi
 
 STEP=''
 step() { STEP=$1; echo "==> $1"; }
-trap 'echo "new-project.sh: failed while $STEP. To start over, delete $ROOT and run: qmd collection remove $PLANNING" >&2' ERR
+trap 'echo "new-project.sh: failed while $STEP. To start over, delete $ROOT" >&2' ERR
 
 step "creating the code repo"
 mkdir -p "$ROOT/repos"
 if [ -n "$CODE_REMOTE" ]; then
-  git clone --bare "$CODE_REMOTE" "$CODE"
+  # Only the default branch: local copies of the others would go stale.
+  git clone --bare --single-branch "$CODE_REMOTE" "$CODE"
   # A bare clone doesn't track remote branches until this is set.
   git -C "$CODE" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
   git -C "$CODE" fetch origin
@@ -83,7 +109,7 @@ else
 fi
 MAIN="$(git -C "$CODE" symbolic-ref --short HEAD)"
 NEW_CODE=''
-if [ -z "$(git -C "$CODE" for-each-ref refs/heads)" ]; then
+if [ -z "$(git -C "$CODE" for-each-ref refs/heads refs/remotes)" ]; then
   # Feature worktrees need a commit to branch from.
   NEW_CODE=yes
   SEED="$(mktemp -d)"
@@ -99,9 +125,9 @@ if [ -n "$CODE_REMOTE" ] && [ -z "$NEW_CODE" ]; then
   git -C "$CODE/$MAIN" branch --set-upstream-to="origin/$MAIN" "$MAIN"
 fi
 
-step "installing BMad Method $BMAD_REF"
+step "installing BMad Method $BMAD_REF with installer $INSTALLER"
 git init --quiet -b main "$ROOT"
-npx --yes bmad-method@7 install --directory "$ROOT" --tools "$AGENTS" \
+npx --yes "bmad-method@$INSTALLER" install --directory "$ROOT" --tools "$AGENTS" \
   --modules "core-tools#$BMAD_REF,method#$BMAD_REF" --yes --no-telemetry </dev/null
 # The installer only adds skills. This does what "bmad setup" does in a chat.
 BMAD_SKILL="$(find "$ROOT" -path "$ROOT/repos" -prune -o -path '*/skills/bmad/SKILL.md' -print | sed -n 1p)"
@@ -152,7 +178,7 @@ cat <<DONE
 Created $ROOT
   Planning docs  _bmad-output/ and memory/
   Code           repos/$NAME.git/$MAIN
-  Search         qmd search "<keywords>" -c $PLANNING
+  Search         qmd search "<keywords>", from anywhere inside
 
 Nothing was pushed. Next, from that directory:
 DONE

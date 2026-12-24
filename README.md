@@ -17,6 +17,7 @@ my-app-planning/                 planning repo: start your coding agent here
 ├── memory/                      dated work logs, indexed by QMD
 ├── _bmad/custom/workspace.md    tells BMad which repo is which
 ├── scripts/update_qmd.sh        reindexes the docs; a git hook runs it
+├── .qmd/                        the search index, ignored by git
 └── repos/                       ignored by the planning repo
     └── my-app.git/              bare clone of the code repo
         ├── main/                worktree
@@ -34,7 +35,7 @@ my-app-planning/                 planning repo: start your coding agent here
 - Linux or macOS, with bash and [git](https://git-scm.com) 2.31 or newer. It's tested on Linux, including with the bash 3.2 that macOS ships, but not yet on a Mac.
 - [Node.js](https://nodejs.org) 22 or newer
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [QMD](https://github.com/tobi/qmd): `npm install -g @tobilu/qmd`. Its first indexing downloads a model of about 300 MB.
+- [QMD](https://github.com/tobi/qmd): `npm install -g @tobilu/qmd`. It needs version 2.6.3 or newer, and is tested with 2.9.0. Its first indexing downloads a model of about 300 MB.
 - A coding agent, such as Claude Code, Codex, Cursor or OpenCode
 
 ## Quick start
@@ -56,10 +57,10 @@ Then start your coding agent in `my-app-planning/` and say:
 | Option | What it does |
 |---|---|
 | `--dir DIR` | Creates the project in `DIR` instead of the current directory |
-| `--code-remote URL` | Clones an existing code repo. An empty one works too |
-| `--planning-remote URL` | Sets the planning repo's `origin` |
+| `--code-remote URL` | Clones an existing code repo. An empty one works too. An `http` or `https` URL can't contain a username, password or token |
+| `--planning-remote URL` | Sets the planning repo's `origin`. The same URL rule applies |
 | `--agents LIST` | Coding agents that get the BMad skills, such as `claude-code,codex`. Default: `claude-code` |
-| `--bmad-ref REF` | BMad Method v7 release tag or branch. Default: `v7.3.0`, the version this was tested with |
+| `--bmad-ref REF` | BMad Method v7 release tag or branch. Default: `v7.3.0`, the version this was tested with. A release tag uses the installer of the same version if npm has one. Anything else uses the 7.3.0 installer |
 
 For example, to plan for a code repo you already have:
 
@@ -77,13 +78,22 @@ Run these from the planning repo.
 git -C repos/my-app.git worktree add --no-track -b new-login new-login main
 ```
 
-**Build it.** Name the worktree in your request, for example: "Build story 1.2 in the `new-login` worktree". BMad commits code there, and keeps tickets and results in the planning repo.
-
-**Search past work.** Agents do this too, because `AGENTS.md` tells them to:
+**Open a branch that already exists on the remote**, such as a teammate's:
 
 ```bash
-qmd search "login session length" -c my-app-planning    # keywords, instant
-qmd query "why did we drop passwords?" -c my-app-planning    # by meaning; first use downloads about 2 GB
+git -C repos/my-app.git fetch origin
+git -C repos/my-app.git worktree add --track -b their-branch their-branch origin/their-branch
+```
+
+The first `their-branch` is the branch and the second is its folder. If the branch name has a slash, such as `fix/login`, give the folder another name, such as `fix-login`.
+
+**Build it.** Name the worktree in your request, for example: "Build story 1.2 in the `new-login` worktree". BMad commits code there, and keeps tickets and results in the planning repo.
+
+**Search past work.** Agents do this too, because `AGENTS.md` tells them to. This works anywhere inside the project, including the code worktrees:
+
+```bash
+qmd search "login session length"       # keywords, instant
+qmd query "why did we drop passwords?"  # by meaning; first use downloads about 2 GB
 ```
 
 **Clean up after a merge:**
@@ -93,7 +103,7 @@ git -C repos/my-app.git worktree remove new-login
 git -C repos/my-app.git branch -d new-login
 ```
 
-The generated `README.md` covers setting up the same project on another machine.
+The generated `README.md` covers setting up the same project on another machine, and moving it to another folder.
 
 ## Customizing
 
@@ -107,10 +117,10 @@ Some things you might change:
 
 ## Updating BMad in a project
 
-Projects are held at the BMad release they were created with. To move one to a newer v7 release, run this in the planning repo with the new tag and your agents:
+Projects are held at the BMad release they were created with. To move one to a newer v7 release, run this in the planning repo with the new version and your agents:
 
 ```bash
-npx bmad-method@7 install -m core-tools#v7.3.0,method#v7.3.0 -t claude-code -y
+npx bmad-method@7.3.0 install -m core-tools#v7.3.0,method#v7.3.0 -t claude-code -y
 ```
 
 Then ask your agent to run `bmad setup`. If the installer said "installed, with problems", the new release has probably dropped some skills, and setup offers to remove the leftovers. Your settings in `_bmad/custom/` are kept.
@@ -118,10 +128,13 @@ Then ask your agent to run `bmad setup`. If the installer said "installed, with 
 ## Good to know
 
 - The post-commit hook reindexes before the commit command returns. This takes a few seconds, or longer after large changes.
-- QMD keeps one index for all projects on a machine, so pass `-c <project>-planning` when you search.
-- Branch names can't contain slashes, or match a folder git uses inside a bare repo, such as `hooks` or `logs`.
+- Each project has its own QMD index, so commits don't reindex your other projects, and searches don't find them. Start QMD's MCP server (`qmd mcp`) in the planning repo so that it serves this index.
+- If the code repo has a `.qmd/` index of its own, QMD uses that one inside the worktrees. Search from the planning repo's root instead.
+- Only the code repo's default branch is cloned as a local branch. The others are available as `origin/<branch>`.
+- Remote URLs are written to the generated `README.md`, which is why URLs with credentials are refused. Use SSH or a [git credential helper](https://git-scm.com/docs/gitcredentials).
+- Worktree folders can't have slashes in their names, or match a folder git uses inside a bare repo, such as `hooks` or `logs`. New branches are named after their folder, so the same goes for them.
 - The BMad installer runs with telemetry turned off.
-- To delete a project, remove its folder and run `qmd collection remove <project>-planning`.
+- To delete a project, delete its folder. Its search index is inside.
 
 ## Testing
 
@@ -129,7 +142,7 @@ Then ask your agent to run `bmad setup`. If the installer said "installed, with 
 tests/run.sh
 ```
 
-This creates real projects in a temporary folder and checks them, with its own git identity and QMD index. It needs network access and takes under a minute once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`.
+This creates real projects in a temporary folder and checks them, with its own git identity and QMD settings. It needs network access and takes under a minute once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`.
 
 ## License
 

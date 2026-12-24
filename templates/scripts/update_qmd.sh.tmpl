@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Reindex the planning docs. Safe to run from any directory, and to repeat.
+# The index is this project's own, in .qmd/. Other QMD projects aren't touched.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COLLECTION=@@PLANNING@@
 MASK='{_bmad-output,memory}/**/*.md'
 
-# Create the collection on first run (new clone or new collaborator).
+cd "$ROOT"
+# Create the index on first run (new clone or new collaborator).
+[ -e .qmd/index.yml ] || qmd init
 if ! qmd collection show "$COLLECTION" >/dev/null 2>&1; then
   qmd collection add "$ROOT" --name "$COLLECTION" --mask "$MASK"
 fi
 qmd update
-qmd embed -c "$COLLECTION"
+qmd embed

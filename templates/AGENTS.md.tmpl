@@ -49,7 +49,12 @@ Each feature gets its own branch and its own worktree, cut from local `@@MAIN@@`
 git -C repos/@@NAME@@.git worktree add --no-track -b <branch> <branch> @@MAIN@@
 ```
 - If others push to `@@NAME@@`, first bring local `@@MAIN@@` up to date: `git -C repos/@@NAME@@.git/@@MAIN@@ pull --ff-only`.
-- Name branches without slashes. Worktrees sit beside git internals, so names like `hooks`, `info`, `logs`, `objects`, `refs`, or `worktrees` fail.
+- To work on a branch that already exists on the remote, fetch it and open its worktree. `<folder>` is the branch name with any slash replaced by `-`:
+  ```bash
+  git -C repos/@@NAME@@.git fetch origin
+  git -C repos/@@NAME@@.git worktree add --track -b <branch> <folder> origin/<branch>
+  ```
+- Name new branches without slashes. Worktrees sit beside git internals, so names like `hooks`, `info`, `logs`, `objects`, `refs`, or `worktrees` fail.
 - Install dependencies in each new worktree. First push: `git push -u origin <branch>`.
 - After a branch is merged: `git -C repos/@@NAME@@.git worktree remove <branch>`, then `git -C repos/@@NAME@@.git branch -d <branch>`.
 - Run code edits, git checks, and builds from the worktree. A clean `git status` here says nothing about the code.
@@ -61,8 +66,9 @@ Before changing code, read `@@NAME@@`'s own `AGENTS.md`, or `CLAUDE.md` if it ha
 ## Searching project docs
 
 Before planning or answering questions about past decisions, search QMD.
-- Use the MCP `query` tool with `collections: ["@@PLANNING@@"]`. The index is shared with other projects on this machine, so always name the collection.
-- If the QMD MCP server is not configured, use `qmd search "<keywords>" -c @@PLANNING@@`, then `qmd get` to retrieve the matching sources.
+- This project has its own index, in the git-ignored `.qmd/`. QMD finds it from any directory inside this repo, including the code worktrees, unless the code repo has a `.qmd/` of its own; then search from this repo's root. Outside it, QMD searches the user's global index instead.
+- Use the MCP `query` tool if QMD's server was started in this repo. Its `status` tool should list `@@PLANNING@@`.
+- If it lists something else, or isn't configured, use `qmd search "<keywords>"`, then `qmd get` to retrieve the matching sources.
 - The first `query` on a machine can stall while about 2 GB of models download. `qmd search` is keyword-only and instant.
 - QMD indexes only `_bmad-output/` and `memory/`. Read other files here directly, and use file tools for code.
 - A miss doesn't prove absence, especially in a small corpus. Check `ls memory _bmad-output` or grep before saying something isn't recorded.
