@@ -10,4 +10,5 @@ When a run reads, changes, tests or reviews code, CODE is the absolute path of o
 - **"The repository" means CODE** in every step about code: HEAD and `baseline_revision`, the current branch, working-tree status, diffs, `{source_root}`, builds, tests, and guides such as `AGENTS.md`, `TESTING.md` and `REVIEW.md`. Use `git -C CODE ...`, or run with CODE as the working directory. The planning repo's HEAD and status say nothing about the code.
 - **Subagents** get CODE as an absolute path, and these rules.
 - **Records stay in the planning repo:** tickets, specs, result files and deferred work go in `_bmad-output/` and are committed there, separately from the code. Other sessions may share that checkout, so commit only your own files, by name, as its `AGENTS.md` describes. Never write planning files into CODE.
-- **Merging and pushing:** don't merge into `@@MAIN@@` or push either repo unless the user asks.
+- **Merging:** don't merge into `@@MAIN@@` unless the user asks.
+- **Pushing:** after committing in either repo, follow "Pushing" in `{project-root}/AGENTS.md`. It says when to push and when to ask.

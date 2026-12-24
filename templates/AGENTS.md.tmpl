@@ -43,9 +43,29 @@ After changing anything in the table above, or doing work in `@@NAME@@`:
    ```
    - If git says that `index.lock` exists, another session is committing. Wait a few seconds and run the command again. Don't delete the lock.
    - A hook reindexes QMD after each commit and pull. If it reports a failure, run `scripts/update_qmd.sh`.
-3. Don't push either repo, or merge into `@@NAME@@`'s `@@MAIN@@`, unless the user asks.
+3. Push this repo, as described under [Pushing](#pushing).
+4. Don't merge into `@@NAME@@`'s `@@MAIN@@` unless the user asks.
 
 In a plan or other read-only session, defer these steps until writes are allowed. If the session ends first, list the pending updates in your final message.
+
+## Pushing
+
+Ask before pushing these `@@NAME@@` branches (`*` matches any text):
+
+@@ASK_FIRST@@
+
+- **This repo:** push right after each commit, without asking. If `git remote` prints nothing, there is nowhere to push yet, so skip this.
+  ```bash
+  git push -u origin main
+  ```
+  - If the push is rejected because the remote has newer commits, merge them and push again. Don't rebase: it fails when another session has unsaved edits.
+    ```bash
+    git pull --no-rebase --ff --no-edit origin main && git push -u origin main
+    ```
+  - If the merge conflicts, run `git merge --abort`. If it conflicts or git refuses to start it, leave your commit unpushed and tell the user.
+- **`@@NAME@@`:** if the branch matches the list above, ask the user before you push it, unless they already told you to. Push any other branch without asking.
+- **Always ask, in either repo:** before a force-push, pushing a tag, or deleting a remote branch.
+- **Nobody to ask:** in an unattended run, don't make a push that needs permission. Report what is left to push.
 
 ## Working on code
 
@@ -61,7 +81,7 @@ git --git-dir=repos/@@NAME@@.git worktree add --no-track -b <branch> repos/@@NAM
   ```
 - Name new branches without slashes. Worktrees sit beside git internals, so names like `hooks`, `info`, `logs`, `objects`, `refs`, or `worktrees` fail.
 - Name the code repo with `--git-dir`, as above. Git 3.0 will refuse `git -C repos/@@NAME@@.git`, because that is a bare repo. `git -C` works in a worktree.
-- Install dependencies in each new worktree. First push: `git push -u origin <branch>`.
+- Install dependencies in each new worktree. First push, if [Pushing](#pushing) allows it: `git push -u origin <branch>`.
 - After a branch is merged: `git --git-dir=repos/@@NAME@@.git worktree remove repos/@@NAME@@.git/<branch>`, then `git --git-dir=repos/@@NAME@@.git branch -d <branch>`.
 - Run code edits, git checks, and builds from the worktree. A clean `git status` here says nothing about the code.
 - To build or review code with BMad, name the worktree in the request. `_bmad/custom/workspace.md` holds the rules its skills follow.

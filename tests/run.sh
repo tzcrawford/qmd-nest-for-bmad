@@ -174,9 +174,12 @@ case_existing() { # an existing code repo whose default branch isn't main
   create full --code-remote "$WORK/code.git" --planning-remote "$WORK/planning.git"
   local root="$WORK/full-planning"
   check_project "$root" full trunk
+  [ -z "$(git -C planning.git for-each-ref)" ] || fail "the script pushed the planning repo"
+  [ "$(git -C code.git rev-parse trunk)" = "$(git -C src rev-parse trunk)" ] || fail "the script pushed the code repo"
   expect "upstream" "$(git -C "$root/repos/full.git/trunk" status -sb)" 'origin/trunk'
   git -C "$root" push --quiet -u origin main
   only_trunk "$root/repos/full.git"
+  asks_first "$root" '`trunk`'
 
   # A branch that moved on the remote opens at its latest commit.
   git -C src checkout --quiet team/other
@@ -210,6 +213,11 @@ case_existing() { # an existing code repo whose default branch isn't main
   refused "missing default branch" 'failed while creating the code repo' broken --code-remote "$WORK/code.git"
   [ -z "$(git --git-dir=broken-planning/repos/broken.git for-each-ref refs/heads)" ] || fail "made a starter commit beside existing branches"
 }
+asks_first() { # asks_first ROOT LIST: AGENTS.md has LIST on a line of its own, under Pushing
+  local line
+  line="$(awk '/^## / { inside = ($0 == "## Pushing") } inside && /^`/' "$1/AGENTS.md")"
+  [ "$line" = "$2" ] || fail "the ask-first list is '$line' instead of '$2'"
+}
 only_trunk() { # only_trunk BARE_REPO
   [ "$(git --git-dir="$1" for-each-ref --format='%(refname)' refs/heads)" = refs/heads/trunk ] || fail "$1 has extra local branches"
 }
@@ -230,7 +238,7 @@ case_early() { # mistakes are caught before anything is created
   # A stand-in QMD, so that any version can be tried.
   printf '#!/bin/sh\necho "$FAKE_QMD"\n' > bin/qmd
   chmod +x bin/qmd
-  local real_path=$PATH version root
+  local real_path=$PATH version root branch
   export FAKE_QMD PATH="$WORK/bin:$PATH"
   for version in 2.6.2 2.5.10 1.9.9 0.9.0; do
     FAKE_QMD="qmd $version (abc1234)"
@@ -254,15 +262,24 @@ case_early() { # mistakes are caught before anything is created
   refused "unknown agents" 'unknown coding agent in --agents: nosuchagent, Other One\. For all IDs' app --dir out --agents 'claude-code, nosuchagent,Other One'
   case "$OUT" in *'==>'*) fail "the unknown agent was found too late" ;; esac
   refused "no agents" '--agents needs' app --dir out --agents ,
+  refused "empty ask-first list" 'needs at least one branch' app --dir out --ask-before-push ''
+  refused "ask-first list of commas" 'needs at least one branch' app --dir out --ask-before-push ' , '
+  for branch in 'a b' x..y '*-*' 'main,a~b'; do
+    refused "ask-first list $branch" 'invalid branch name or pattern' app --dir out --ask-before-push "$branch"
+  done
+  for branch in -x 'a`b'; do
+    refused "ask-first list $branch" "can't use this branch name" app --dir out --ask-before-push "$branch"
+  done
   [ -z "$(ls -A out)" ] || fail "a refused run left files behind"
 
   # Relative remotes are recorded as absolute paths. Agents can go by their
   # display names, as in BMad's installer.
   git init --quiet --bare -b main code.git
   git init --quiet --bare -b main planning.git
-  create paths --dir out --code-remote ./code.git --planning-remote planning.git --agents 'Claude Code'
+  create paths --dir out --code-remote ./code.git --planning-remote planning.git --agents 'Claude Code' --ask-before-push '*'
   root="$WORK/out/paths-planning"
   check_project "$root" paths main
+  asks_first "$root" '`*`'
   [ "$(git --git-dir="$root/repos/paths.git" remote get-url origin)" = "$WORK/code.git" ] || fail "the code remote isn't absolute"
   [ "$(git -C "$root" remote get-url origin)" = "$WORK/planning.git" ] || fail "the planning remote isn't absolute"
   expect "code path in README" "$(cat "$root/README.md")" "git clone --bare --single-branch $WORK/code.git "
@@ -346,9 +363,12 @@ case_git3new() { # Git 3.0's defaults, starting from nothing and from an empty r
 case_team() { # a teammate pulls, and two sessions commit at once
   setup_case team
   git init --quiet --bare -b main planning.git
-  create team --planning-remote "$WORK/planning.git"
+  create team --planning-remote "$WORK/planning.git" --ask-before-push 'main, release/*,a&b' > create.log
+  expect "who sees planning docs" "$(cat create.log)" 'Agents push planning docs'
   local root="$WORK/team-planning" round session sessions
-  git -C "$root" push --quiet -u origin main
+  asks_first "$root" '`main`, `release/*`, `a&b`'
+  expect "push rules for BMad" "$(cat "$root/_bmad/custom/workspace.md")" '"Pushing" in `{project-root}/AGENTS.md`'
+  block "$root/AGENTS.md" '**This repo:** push' | follow "$root" ''
   git clone --quiet planning.git mate
   (cd mate && scripts/update_qmd.sh && git config core.hooksPath .githooks)
 
@@ -371,6 +391,33 @@ case_team() { # a teammate pulls, and two sessions commit at once
   git -C mate pull --quiet --rebase
   found mate bilby "a rebase pull"
   found mate potoroo "a rebase pull, for the teammate's own note"
+
+  # A rejected push, as AGENTS.md says, while another session has unsaved edits
+  git -C mate push --quiet
+  note "$root" dingo
+  echo unsaved >> "$root/README.md"
+  if git -C "$root" push --quiet origin main 2>/dev/null; then fail "the push wasn't rejected"; fi
+  block "$root/AGENTS.md" 'If the push is rejected' | follow "$root" ''
+  [ "$(git -C "$root" rev-parse main)" = "$(git -C planning.git rev-parse main)" ] || fail "the second push didn't work"
+  expect "teammate's commit after a rejected push" "$(git -C planning.git log --format=%s main)" '^Add potoroo$'
+  expect "own commit after a rejected push" "$(git -C planning.git log --format=%s main)" '^Add dingo$'
+  [ "$(tail -n 1 "$root/README.md")" = unsaved ] || fail "the merge lost another session's edits"
+
+  # The same, but the merge conflicts
+  git -C mate pull --quiet --ff-only
+  echo theirs > mate/memory/2000-01-01-dingo.md
+  git -C mate commit --quiet -am theirs
+  git -C mate push --quiet
+  echo ours > "$root/memory/2000-01-01-dingo.md"
+  git -C "$root" commit --quiet -m ours -- memory
+  block "$root/AGENTS.md" 'If the push is rejected' > again.sh
+  if (cd "$root" && bash -e "$WORK/again.sh") >/dev/null 2>&1; then fail "the merge didn't conflict"; fi
+  git -C "$root" rev-parse --quiet --verify MERGE_HEAD >/dev/null || fail "no merge to abort"
+  inline "$root/AGENTS.md" 'If the merge conflicts' | follow "$root" ''
+  if git -C "$root" rev-parse --quiet --verify MERGE_HEAD >/dev/null; then fail "the merge is still in progress"; fi
+  [ "$(git -C "$root" log -1 --format=%s)" = ours ] || fail "the local commit is gone"
+  [ "$(tail -n 1 "$root/README.md")" = unsaved ] || fail "the abort lost another session's edits"
+  git -C "$root" checkout --quiet README.md
 
   # Two sessions commit at once, as AGENTS.md says. The first round runs the
   # hook too. The others skip it, because it leaves less time for a collision.

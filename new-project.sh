@@ -18,6 +18,10 @@ Options:
   --agents LIST          Coding agents that get the BMad skills, comma-separated
                          (default: claude-code). For all IDs, run:
                          npx bmad-method@7.3.0 --list-tools
+  --ask-before-push LIST Code branches that agents must ask before pushing,
+                         comma-separated. * matches any text, so 'main,release/*'
+                         works, and '*' means every branch (default: the code
+                         repo's default branch)
   --bmad-ref REF         BMad Method v7 release tag or branch (default: v7.3.0,
                          the version this was tested with). A release tag also
                          selects the installer of that version, if npm has it.
@@ -72,6 +76,21 @@ check_agents() { # check_agents INSTALLER_VERSION: accepts what the installer ac
     }')"
   [ -z "$unknown" ] || die "unknown coding agent in --agents: $unknown. For all IDs, run: npx bmad-method@$1 --list-tools"
 }
+ask_first_list() { # ask_first_list LIST: prints it for AGENTS.md, as `a`, `b`
+  local rest="$1," entry list=''
+  while [ -n "$rest" ]; do
+    entry="$(printf '%s' "${rest%%,*}" | sed 's/^ *//; s/ *$//')"
+    rest=${rest#*,}
+    [ -n "$entry" ] || continue
+    # Git allows a backtick in a branch name, but it would break the Markdown.
+    case "$entry" in -*|*\`*) die "--ask-before-push can't use this branch name: $entry" ;; esac
+    git check-ref-format --refspec-pattern "refs/heads/$entry" ||
+      die "--ask-before-push has an invalid branch name or pattern: $entry. A pattern can have one *"
+    list="$list${list:+, }\`$entry\`"
+  done
+  [ -n "$list" ] || die "--ask-before-push needs at least one branch"
+  printf '%s\n' "$list"
+}
 absolute_remote() { # absolute_remote URL: prints it, with a relative path made absolute
   case "$1" in
     ''|/*|*://*) printf '%s\n' "$1"; return ;;
@@ -83,16 +102,19 @@ absolute_remote() { # absolute_remote URL: prints it, with a relative path made 
 }
 
 NAME='' DIR=. CODE_REMOTE='' PLANNING_REMOTE='' AGENTS=claude-code BMAD_REF=v7.3.0
+ASK_BEFORE_PUSH='' ASK_FIRST=''
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    --dir|--code-remote|--planning-remote|--agents|--bmad-ref)
+    --dir|--code-remote|--planning-remote|--agents|--ask-before-push|--bmad-ref)
       [ $# -ge 2 ] || die "$1 needs a value"
       case "$1" in
         --dir) DIR=$2 ;;
         --code-remote) CODE_REMOTE=$2 ;;
         --planning-remote) PLANNING_REMOTE=$2 ;;
         --agents) AGENTS=$2 ;;
+        # The comma keeps an empty list apart from no list.
+        --ask-before-push) ASK_BEFORE_PUSH=$2, ;;
         --bmad-ref) BMAD_REF=$2 ;;
       esac
       shift 2 ;;
@@ -112,6 +134,7 @@ case "$BMAD_REF" in v[0-6].*) die "BMad Method $BMAD_REF is too old; v7 is requi
 for tool in git npx uv qmd; do
   command -v "$tool" >/dev/null || die "$tool is not installed (see Requirements in README.md)"
 done
+if [ -n "$ASK_BEFORE_PUSH" ]; then ASK_FIRST="$(ask_first_list "$ASK_BEFORE_PUSH")"; fi
 check_qmd
 # Use the installer of the same release. Branches, and the few releases without
 # an installer on npm, get the tested one.
@@ -194,6 +217,7 @@ rm -f "$ANSWERS"
 BMAD_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$(dirname "$BMAD_SKILL")/bmod-method/bmod.toml" | sed -n 1p)"
 
 step "writing the planning files"
+[ -n "$ASK_FIRST" ] || ASK_FIRST="\`$MAIN\`"
 quote() { printf '%s' "$1" | sed 's/[\\&|]/\\&/g'; }
 fill() {
   sed -e "s|@@NAME@@|$(quote "$NAME")|g" \
@@ -202,7 +226,8 @@ fill() {
       -e "s|@@DATE@@|$(date +%Y-%m-%d)|g" \
       -e "s|@@BMAD_VERSION@@|$(quote "$BMAD_VERSION")|g" \
       -e "s|@@CODE_REMOTE@@|$(quote "${CODE_REMOTE:-<code-repo-url>}")|g" \
-      -e "s|@@PLANNING_REMOTE@@|$(quote "${PLANNING_REMOTE:-<planning-repo-url>}")|g"
+      -e "s|@@PLANNING_REMOTE@@|$(quote "${PLANNING_REMOTE:-<planning-repo-url>}")|g" \
+      -e "s|@@ASK_FIRST@@|$(quote "$ASK_FIRST")|g"
 }
 while IFS= read -r template; do
   out="$ROOT/$(printf '%s\n' "${template%.tmpl}" | fill)"
@@ -240,6 +265,11 @@ fi
 if [ -z "$PLANNING_REMOTE" ] || [ -z "$CODE_REMOTE" ]; then
   echo "  - Create the missing remote repos, empty, and put their URLs in README.md"
 fi
+cat <<'NOTE'
+  - Check who can read the planning repo's remote. Agents push planning docs
+    there without asking, so those people see them. To change when agents push,
+    edit "Pushing" in AGENTS.md
+NOTE
 echo "  - Push the planning repo:"
 [ -n "$PLANNING_REMOTE" ] || echo "      git remote add origin <planning-repo-url>"
 echo "      git push -u origin main"

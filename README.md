@@ -71,7 +71,7 @@ git clone https://github.com/tzcrawford/qmd-nest-for-bmad.git
 qmd-nest-for-bmad/new-project.sh my-app
 ```
 
-This creates `my-app-planning/` with both repos and their first commits. Nothing is pushed. The script ends by listing your next steps, such as adding remotes.
+This creates `my-app-planning/` with both repos and their first commits. The script pushes nothing. It ends by listing your next steps, such as adding remotes. Once the planning repo has a remote, your agents [push planning docs to it](#when-agents-push) without asking, so make it private if the docs shouldn't be public.
 
 Then start your coding agent in `my-app-planning/` and say:
 
@@ -85,6 +85,7 @@ Then start your coding agent in `my-app-planning/` and say:
 | `--code-remote URL` | Clones an existing code repo. An empty one works too. An `http` or `https` URL can't contain a username, password or token |
 | `--planning-remote URL` | Sets the planning repo's `origin`. The same URL rule applies |
 | `--agents LIST` | Coding agents that get the BMad skills, such as `claude-code,codex`. Default: `claude-code` |
+| `--ask-before-push LIST` | Code branches that agents must [ask before pushing](#when-agents-push), such as `'main,release/*'`. Default: the code repo's default branch |
 | `--bmad-ref REF` | BMad Method v7 release tag or branch. Default: `v7.3.0`, the version this was tested with. A release tag uses the installer of the same version if npm has one. Anything else uses the 7.3.0 installer |
 
 For example, to plan for a code repo you already have:
@@ -136,13 +137,42 @@ git --git-dir=repos/my-app.git branch -d new-login
 
 The generated `README.md` covers setting up the same project on another machine, and moving it to another folder.
 
+## When agents push
+
+The generated `AGENTS.md` tells agents when they may push:
+
+| What | Rule |
+|---|---|
+| Planning repo | Push right after each commit, without asking |
+| Code branches on the ask-first list | Ask first |
+| Other code branches | Push without asking |
+| Force-pushes, tags, and deleting remote branches, in either repo | Always ask first |
+
+Agents also ask before merging into the code repo's default branch, whatever the list says.
+
+**Everyone who can read the planning repo's remote sees your plans, decisions and logs as soon as an agent commits them.** Nobody reviews them first. Use a private repo if they shouldn't be public.
+
+**Choose the code branches.** The ask-first list holds the code repo's default branch, unless you set it when you create the project:
+
+| `--ask-before-push` | Agents ask before pushing |
+|---|---|
+| not given | the default branch, such as `main` |
+| `'main,release/*'` | `main` and every branch that starts with `release/` |
+| `'*'` | every code branch |
+
+Keep the quotes, so that your shell doesn't expand the `*`. Your list replaces the default, so include `main` if you want it.
+
+**Change the rules later.** Edit "Pushing" in the project's `AGENTS.md`. The list is a line of its own there. To stop agents from pushing planning docs, change the "This repo" rule in that section.
+
+**Enforce them.** These are instructions, and an agent can get them wrong. To block pushes to a code branch for certain, protect it on your host, for example with [GitHub's protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches). Your coding agent may also have its own permission settings, which can prompt you before any push.
+
 ## Customizing
 
-Everything the script writes is in [`templates/`](templates). Edit those files to change what new projects start with. Existing projects aren't affected. In file names and contents, `@@NAME@@`, `@@PLANNING@@`, `@@MAIN@@`, `@@DATE@@`, `@@BMAD_VERSION@@`, `@@CODE_REMOTE@@` and `@@PLANNING_REMOTE@@` are filled in. Files end in `.tmpl` so that git and coding agents don't treat them as this repo's own settings.
+Everything the script writes is in [`templates/`](templates). Edit those files to change what new projects start with. Existing projects aren't affected. In file names and contents, `@@NAME@@`, `@@PLANNING@@`, `@@MAIN@@`, `@@DATE@@`, `@@BMAD_VERSION@@`, `@@CODE_REMOTE@@`, `@@PLANNING_REMOTE@@` and `@@ASK_FIRST@@` are filled in. Files end in `.tmpl` so that git and coding agents don't treat them as this repo's own settings.
 
 Some things you might change:
 
-- **Pushing:** the generated `AGENTS.md` tells agents to commit, but not to push or merge unless asked.
+- **Pushing:** the "Pushing" section of `templates/AGENTS.md.tmpl`. See [When agents push](#when-agents-push).
 - **What gets indexed:** `MASK` in `scripts/update_qmd.sh`.
 - **BMad skills:** `_bmad/custom/`. Run `bmad-customize` in a project to change its settings with help.
 
