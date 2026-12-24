@@ -24,11 +24,35 @@ my-app-planning/                 planning repo: start your coding agent here
         └── new-login/           worktree for a feature
 ```
 
-## Why this layout
+## Why use this
 
-- Plans, tickets and agent notes stay out of the code repo's history and pull requests.
-- An agent started in the planning repo can reach the plans and every feature branch in one session.
-- Status, decisions and logs each have one place, so a new session can pick up where the last one stopped.
+Coding agents write a lot besides code: plans, tickets, decisions and logs. Where those files live decides how much they help you later. Each part of this layout solves a problem:
+
+- **Plans stay out of the code's history.** Planning files change all the time. In the code repo, they fill up its commits and pull requests, and everyone who clones the code gets them. Here they have a repo of their own, so they keep their full history, and you can share the code without sharing the plans.
+- **Features sit side by side.** With a single checkout, switching features means putting half-done work aside, and two agents working at once overwrite each other's files. Here each feature has its own branch and its own folder.
+- **One session reaches everything.** When plans and code are in unrelated folders, an agent started in one doesn't see the other. Here the code is nested inside the planning repo, so one session has the plans and every open feature. The settings also tell BMad's skills which repo is which, so that code changes go to the worktree you name.
+- **Past decisions can be found.** An agent that doesn't know why something was decided may undo it, and reading every old file to find out is slow. Here you and your agents can search all of it by keyword or by meaning. The index stays on your machine.
+- **A new session can pick up where the last one stopped.** Agents start each session without the last one's context. Here `status.md` says what's happening now, `decisions.md` says why, and the logs in `memory/` say what was done. `AGENTS.md` tells agents how to use them and to keep them up to date.
+
+### What BMad already does
+
+BMad recommends this kind of layout. For work across several repos, [its help](https://github.com/bmad-code-org/BMAD-METHOD/blob/v7.3.0/skills/method/bmod-method/help/monorepo-and-polyrepo.md) advises keeping planning output in its own git repo, and using bare repos with worktrees for the code. BMad's tools work in that layout, and its agents can create the planning repo when you set up ticket storage or move from v6. The rest is left to you. This project builds all of it with one command, for a single code repo, and adds search.
+
+| | BMad Method | This project adds |
+|---|---|---|
+| Separate planning repo | Advice in its help. Its agents can create one for its output folder | One repo for the output, BMad's skills and settings, and the work logs, created from the start |
+| Bare code repo with worktrees | Advice in its help. Its tools find their settings from inside a worktree, and can use temporary worktrees for large builds | The bare repo, a first worktree, and commands for the rest |
+| Telling skills which repo is which | A settings file for rules like this | The rules, already written |
+| Searching your own plans and decisions | A setting to register a search tool | QMD, set up, registered, and updated on every commit |
+| Status, decisions and work logs | Tickets, build results and run logs | `status.md`, `decisions.md`, `memory/`, and rules for using them |
+
+This was checked against BMad Method v7.3.0. The advice is about the layout: BMad doesn't recommend or endorse this project.
+
+### When you don't need it
+
+BMad's normal setup, inside your code repo, is simpler. It's enough if you're happy to keep plans next to the code, and have few enough documents to look through by hand. You can still use git worktrees with it.
+
+This project also nests only one code repo. If your product is made of several, follow BMad's advice above instead.
 
 ## Requirements
 
