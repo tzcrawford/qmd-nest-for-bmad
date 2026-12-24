@@ -3,6 +3,7 @@
 # Uses its own git identity and QMD settings. Needs network access for BMad.
 #   tests/run.sh                    all cases, in parallel
 #   TEST_BASH=/path/to/bash ...     run new-project.sh with another bash
+#   TEST_JOBS=2 ...                 run this many cases at once, on a small machine
 #   BMAD_REF=main ...               test another BMad Method release or branch
 #                                   (default: the one new-project.sh defaults to)
 set -euo pipefail
@@ -10,6 +11,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_BASH="${TEST_BASH:-bash}"
 BMAD_REF="${BMAD_REF:-}"
+TEST_JOBS="${TEST_JOBS:-8}"
 MODELS="${XDG_CACHE_HOME:-$HOME/.cache}/qmd/models"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -201,7 +203,7 @@ case_existing() { # an existing code repo whose default branch isn't main
   rm -rf moved/.qmd
   moved/scripts/update_qmd.sh
   git -C moved/repos/full.git/trunk status >/dev/null || fail "moved worktree is broken"
-  expect "index after a move" "$(cd moved && qmd collection show full-planning)" "$PWD/moved"
+  expect "index after a move" "$(cd moved && qmd collection show full-planning)" "$(cd moved && pwd -P)"
 
   # If the remote's default branch is missing, don't start an unrelated history.
   git -C "$WORK/code.git" symbolic-ref HEAD refs/heads/gone
@@ -425,21 +427,27 @@ if [ $# -eq 2 ] && [ "$1" = --case ]; then
   exit 0
 fi
 
+[ "$TEST_JOBS" -gt 0 ] 2>/dev/null || fail "TEST_JOBS must be a number above 0"
 TMP_ROOT="$(mktemp -d)"
 export TMP_ROOT TEST_BASH BMAD_REF
 trap 'rm -rf "$TMP_ROOT"' EXIT
-pids='' failed=0
-for name in new existing empty early git3 git3new team noindex; do
-  bash "${BASH_SOURCE[0]}" --case "$name" > "$TMP_ROOT/$name.log" 2>&1 &
-  pids="$pids $name:$!"
-done
-for entry in $pids; do
-  if wait "${entry#*:}"; then
-    echo "ok    ${entry%%:*}"
-  else
-    failed=1
-    echo "FAILED ${entry%%:*}"
-    tail -n 25 "$TMP_ROOT/${entry%%:*}.log"
-  fi
+failed=0
+set -- new existing empty early git3 git3new team noindex
+while [ $# -gt 0 ]; do
+  pids='' running=0
+  while [ $# -gt 0 ] && [ "$running" -lt "$TEST_JOBS" ]; do
+    bash "${BASH_SOURCE[0]}" --case "$1" > "$TMP_ROOT/$1.log" 2>&1 &
+    pids="$pids $1:$!" running=$((running + 1))
+    shift
+  done
+  for entry in $pids; do
+    if wait "${entry#*:}"; then
+      echo "ok    ${entry%%:*}"
+    else
+      failed=1
+      echo "FAILED ${entry%%:*}"
+      tail -n 25 "$TMP_ROOT/${entry%%:*}.log"
+    fi
+  done
 done
 exit "$failed"

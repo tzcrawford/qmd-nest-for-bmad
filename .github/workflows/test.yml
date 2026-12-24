@@ -1,0 +1,65 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call: # bmad-main.yml
+    inputs:
+      bmad_ref:
+        description: BMad Method release or branch. Empty means the default one.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, bash: bash, jobs: 4 }
+          # The bash 3.2 that macOS ships, not a newer one from Homebrew.
+          - { name: macOS, os: macos-latest, bash: /bin/bash, jobs: 2 }
+    env:
+      QMD_VERSION: 2.9.0 # the version in README.md
+      QMD_FORCE_CPU: 1 # these machines have no usable GPU
+      TEST_BASH: ${{ matrix.bash }}
+      TEST_JOBS: ${{ matrix.jobs }}
+      BMAD_REF: ${{ inputs.bmad_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: npm install -g "@tobilu/qmd@$QMD_VERSION"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/qmd/models
+          key: qmd-models-${{ runner.os }}-${{ env.QMD_VERSION }}
+      - name: Download QMD's model, so that parallel cases don't each do it
+        run: |
+          mkdir "$RUNNER_TEMP/warm-up"
+          cd "$RUNNER_TEMP/warm-up"
+          echo '# Warm-up' > a.md
+          qmd init
+          qmd collection add . --name warm-up
+          qmd embed
+      - name: Show versions
+        run: |
+          "$TEST_BASH" --version
+          git --version
+          qmd --version
+      - run: tests/run.sh

@@ -175,7 +175,9 @@ Then ask your agent to run `bmad setup`. If the installer said "installed, with 
 tests/run.sh
 ```
 
-This creates real projects in a temporary folder and checks them, with its own git identity and QMD settings. It needs network access and takes a minute or two once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`.
+This creates real projects in a temporary folder and checks them, with its own git identity and QMD settings. It needs network access and takes a minute or two once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`. On a small machine, `TEST_JOBS=2 tests/run.sh` runs fewer cases at once.
+
+GitHub runs the same tests on Linux and macOS for every pull request and every push to `main`, and once a week against BMad's `main` branch.
 
 ## License
 
