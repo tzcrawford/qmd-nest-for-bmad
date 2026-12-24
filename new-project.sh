@@ -51,9 +51,14 @@ check_qmd() { # older releases may not support a project's own search index
     die "QMD $version is too old; $needed or newer is required. To update it, run: npm install -g @tobilu/qmd"
 }
 check_agents() { # check_agents INSTALLER_VERSION: accepts what the installer accepts
-  local listed unknown
-  listed="$(npx --yes "bmad-method@$1" --list-tools </dev/null 2>/dev/null)" ||
-    die "can't run the BMad installer. To see why, run: npx bmad-method@$1 --list-tools"
+  local listed unknown errors
+  errors="$(mktemp)"
+  if ! listed="$(npx --yes "bmad-method@$1" --list-tools </dev/null 2>"$errors")"; then
+    cat "$errors" >&2
+    rm -f "$errors"
+    die "can't run the BMad installer; see the error above. To try it yourself, run: npx bmad-method@$1 --list-tools"
+  fi
+  rm -f "$errors"
   # Each line has an ID, a display name and a folder, with two or more spaces between.
   unknown="$(printf '%s\n' "$listed" | AGENTS="$AGENTS" awk -F '  +' '
     { known[tolower($1)] = 1; known[tolower($2)] = 1 }

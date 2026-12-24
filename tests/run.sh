@@ -243,6 +243,12 @@ case_early() { # mistakes are caught before anything is created
     FAKE_QMD="qmd $version"
     refused "QMD $version" 'nosuchagent' app --dir out --agents nosuchagent
   done
+  # If the installer can't run, its own error is shown.
+  printf '#!/bin/sh\necho "npm error: no network" >&2\nexit 1\n' > bin/npx
+  chmod +x bin/npx
+  refused "failing installer" "can't run the BMad installer" app --dir out
+  expect "failing installer" "$OUT" '^npm error: no network$'
+  rm bin/npx
   PATH=$real_path
 
   refused "unknown agents" 'unknown coding agent in --agents: nosuchagent, Other One\. For all IDs' app --dir out --agents 'claude-code, nosuchagent,Other One'
