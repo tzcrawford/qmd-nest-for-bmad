@@ -56,7 +56,7 @@ This project also nests only one code repo. If your product is made of several, 
 
 ## Requirements
 
-- Linux or macOS, with bash and [git](https://git-scm.com) 2.31 or newer. It's tested on Linux, including with the bash 3.2 that macOS ships, but not yet on a Mac.
+- Linux or macOS, with bash and [git](https://git-scm.com) 2.31 or newer. It's tested on Linux (x64) and on macOS 15 (Intel), with the bash 3.2 that macOS ships. Macs with an Apple chip should work too, but aren't tested yet.
 - [Node.js](https://nodejs.org) 22 or newer
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - [QMD](https://github.com/tobi/qmd): `npm install -g @tobilu/qmd`. It needs version 2.6.3 or newer, and is tested with 2.9.0. Its first indexing downloads a model of about 300 MB.

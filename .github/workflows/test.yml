@@ -26,8 +26,8 @@ jobs:
         include:
           - { name: Linux, os: ubuntu-latest, bash: bash, jobs: 4 }
           # The bash 3.2 that macOS ships, not a newer one from Homebrew.
-          - { name: macOS (Apple chip), os: macos-15, bash: /bin/bash, jobs: 2 }
-          - { name: macOS (Intel), os: macos-15-intel, bash: /bin/bash, jobs: 2 }
+          # Intel, because GitHub often has no free Mac with an Apple chip.
+          - { name: macOS, os: macos-15-intel, bash: /bin/bash, jobs: 2 }
     env:
       QMD_VERSION: 2.9.0 # the version in README.md
       QMD_FORCE_CPU: 1 # these machines have no usable GPU
