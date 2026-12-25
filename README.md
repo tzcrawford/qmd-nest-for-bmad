@@ -61,7 +61,7 @@ This project also nests only one code repo. If your product is made of several, 
 - [Node.js](https://nodejs.org) 22 or newer
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - [QMD](https://github.com/tobi/qmd): `npm install -g @tobilu/qmd`. It needs version 2.6.3 or newer, and is tested with 2.9.0. Its first indexing downloads a model of about 300 MB.
-- A coding agent, such as Claude Code, Codex, Cursor or OpenCode
+- A coding agent, such as Claude Code, Codex, Cursor or OpenCode. BMad builds in a generated project were tested in Claude Code only, including builds with subagents and two at the same time. Builds in other agents are untested.
 
 ## Quick start
 
