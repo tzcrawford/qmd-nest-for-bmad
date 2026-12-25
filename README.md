@@ -17,6 +17,7 @@ my-app-planning/                 planning repo: start your coding agent here
 ├── memory/                      dated work logs, indexed by QMD
 ├── _bmad/custom/workspace.md    tells BMad which repo is which
 ├── scripts/update_qmd.sh        reindexes the docs; git hooks run it
+├── .template-version            which templates the project has, for updates
 ├── .qmd/                        the search index, ignored by git
 └── repos/                       ignored by the planning repo
     └── my-app.git/              bare clone of the code repo
@@ -168,7 +169,7 @@ Keep the quotes, so that your shell doesn't expand the `*`. Your list replaces t
 
 ## Customizing
 
-Everything the script writes is in [`templates/`](templates). Edit those files to change what new projects start with. Existing projects aren't affected. In file names and contents, `@@NAME@@`, `@@PLANNING@@`, `@@MAIN@@`, `@@DATE@@`, `@@BMAD_VERSION@@`, `@@CODE_REMOTE@@`, `@@PLANNING_REMOTE@@` and `@@ASK_FIRST@@` are filled in. Files end in `.tmpl` so that git and coding agents don't treat them as this repo's own settings.
+Everything the script writes is in [`templates/`](templates). Edit those files to change what new projects start with. Existing projects get the changes when you [update them](#updating-a-project). In file names and contents, `@@NAME@@`, `@@PLANNING@@`, `@@MAIN@@`, `@@DATE@@`, `@@BMAD_VERSION@@`, `@@CODE_REMOTE@@`, `@@PLANNING_REMOTE@@` and `@@ASK_FIRST@@` are filled in. Files end in `.tmpl` so that git and coding agents don't treat them as this repo's own settings.
 
 Some things you might change:
 
@@ -176,9 +177,33 @@ Some things you might change:
 - **What gets indexed:** `MASK` in `scripts/update_qmd.sh`.
 - **BMad skills:** `_bmad/custom/`. Run `bmad-customize` in a project to change its settings with help.
 
+## Updating a project
+
+When this project's templates improve, you can bring the changes into projects you already have. Get the newest version of this tool, then name the planning repo to update:
+
+```bash
+git -C qmd-nest-for-bmad pull
+qmd-nest-for-bmad/update-project.sh my-app-planning
+```
+
+- **Your edits are kept.** The script combines the template changes with yours, line by line. If you both changed the same line, it leaves both versions in the file, between `<<<<<<<` and `>>>>>>>`, and lists the file. Keep the one you want.
+- **Your records aren't touched.** It never changes `memory/` or `_bmad-output/`.
+- **You review the result.** It refuses to run while the planning repo has uncommitted changes, and leaves its own uncommitted. Commit them if you like them. To put them aside, run `git stash -u`.
+- **Files you deleted, renamed or replaced stay that way.** The script lists the ones whose templates changed.
+
+The script finds out what changed from the version in the project's `.template-version`. Releases before 0.2.0 didn't write that file, so name the release you created the project with:
+
+```bash
+qmd-nest-for-bmad/update-project.sh my-app-planning --from 0.1.1
+```
+
+Updates from those releases also bring the [push rules](#when-agents-push): agents start to push planning docs without asking.
+
+If you changed `templates/` in your copy of this tool, commit that before you pull. Your changes reach your projects too. If you publish releases of your copy, raise the number in `templates/.template-version.tmpl` in the commit that you tag, and use the same number for the tag: `v0.2.0` for `0.2.0`.
+
 ## Updating BMad in a project
 
-Projects are held at the BMad release they were created with. To move one to a newer v7 release, run this in the planning repo with the new version and your agents:
+This is separate from the update above. Projects are held at the BMad release they were created with. To move one to a newer v7 release, run this in the planning repo with the new version and your agents:
 
 ```bash
 npx bmad-method@7.3.0 install -m core-tools#v7.3.0,method#v7.3.0 -t claude-code -y
@@ -205,7 +230,7 @@ Then ask your agent to run `bmad setup`. If the installer said "installed, with 
 tests/run.sh
 ```
 
-This creates real projects in a temporary folder and checks them, with its own git identity and QMD settings. It needs network access and takes a minute or two once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`. On a small machine, `TEST_JOBS=2 tests/run.sh` runs fewer cases at once.
+This creates real projects in a temporary folder and checks them, with its own git identity and QMD settings. It needs network access and takes a minute or two once QMD's model is downloaded. To try another BMad release, set `BMAD_REF`, for example `BMAD_REF=main tests/run.sh`. The update tests create projects with older releases, so they need this repo's git tags. On a small machine, `TEST_JOBS=2 tests/run.sh` runs fewer cases at once.
 
 GitHub runs the same tests on Linux for every pull request and every push to `main`. Once a week it runs them on Linux and macOS, against BMad's `main` branch.
 

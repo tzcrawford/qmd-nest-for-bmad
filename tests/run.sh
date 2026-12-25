@@ -2,7 +2,7 @@
 # End-to-end tests: create real projects in a temp folder and check them.
 # Uses its own git identity and QMD settings. Needs network access for BMad.
 #   tests/run.sh                    all cases, in parallel
-#   TEST_BASH=/path/to/bash ...     run new-project.sh with another bash
+#   TEST_BASH=/path/to/bash ...     run the scripts with another bash
 #   TEST_JOBS=2 ...                 run this many cases at once, on a small machine
 #   BMAD_REF=main ...               test another BMad Method release or branch
 #                                   (default: the one new-project.sh defaults to)
@@ -11,7 +11,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_BASH="${TEST_BASH:-bash}"
 BMAD_REF="${BMAD_REF:-}"
-TEST_JOBS="${TEST_JOBS:-8}"
+TEST_JOBS="${TEST_JOBS:-10}"
 MODELS="${XDG_CACHE_HOME:-$HOME/.cache}/qmd/models"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -24,6 +24,27 @@ refused() { # refused DESCRIPTION PATTERN ARGS...: exits non-zero with PATTERN
   shift 2
   if OUT="$(create "$@" 2>&1)"; then fail "$what: not refused"; fi
   expect "$what" "$OUT" "$pattern"
+}
+
+release() { # release VERSION: unpacks that release's own scripts to $WORK/VERSION
+  git -C "$REPO" rev-parse --quiet --verify "refs/tags/$1" >/dev/null || fail "this clone has no tag $1. Run: git fetch --tags --unshallow"
+  mkdir "$WORK/$1"
+  git -C "$REPO" archive "$1" | tar -xf - -C "$WORK/$1"
+}
+update() { "$TEST_BASH" "$TOOL/update-project.sh" "$@"; }
+TOOL=$REPO
+not_updated() { # not_updated DESCRIPTION PATTERN ROOT ARGS...: exits non-zero with PATTERN, and changes nothing
+  local what=$1 pattern=$2 root=$3 before
+  shift 3
+  before="$(state "$root")"
+  if OUT="$(update "$root" "$@" 2>&1)"; then fail "$what: not refused"; fi
+  expect "$what" "$OUT" "$pattern"
+  [ "$(state "$root")" = "$before" ] || fail "$what: something changed"
+}
+state() { # state ROOT [PATH...]: every file outside .git and repos/, with its checksum
+  local root=$1
+  shift
+  (cd "$root" && find "${@:-.}" \( -name .git -o -path ./repos \) -prune -o -type f -exec cksum {} + | sort)
 }
 
 setup_case() { # an empty folder, git identity and QMD settings for one case
@@ -475,6 +496,138 @@ case_noindex() { # the search index can't be finished: the project is still good
   check_project "$root" half main
 }
 
+case_update() { # projects from v0.1.1, which recorded no version
+  setup_case update
+  release v0.1.1
+  "$TEST_BASH" v0.1.1/new-project.sh old --planning-remote git@example.invalid:you/p.git ${BMAD_REF:+--bmad-ref "$BMAD_REF"}
+  local root="$WORK/old-planning" version before records out
+  version="$(cat "$REPO/templates/.template-version.tmpl")"
+  cp -R "$root" conflict
+  cp -R "$root" removed
+
+  # An edit on the line above one that the templates changed, and others far from it
+  edit "$root/AGENTS.md" 's/^   - A hook reindexes QMD/   - My hook reindexes QMD/'
+  edit "$root/AGENTS.md" 's/^# old workspace$/# My workspace/'
+  edit "$root/_bmad/custom/workspace.md" 's/^- \*\*Subagents\*\* get/- **Helpers** get/'
+  edit "$root/_bmad-output/status.md" 's/^- None yet\.$/- Mine?/'
+  not_updated "uncommitted edits" 'uncommitted changes' "$root" --from 0.1.1
+  git -C "$root" commit --quiet -am "My edits"
+  touch "$root/untracked"
+  not_updated "an untracked file" 'uncommitted changes' "$root" --from 0.1.1
+  rm "$root/untracked"
+  not_updated "no version" "doesn't say which templates it has" "$root"
+  not_updated "a wrong version" "can't find the templates of version 9.9.9" "$root" --from 9.9.9
+  not_updated "a branch as version" "can't find the templates" "$root" --from main
+  not_updated "the code repo" 'has no code repo' "$root/repos/old.git/main" --from 0.1.1
+
+  before="$(git -C "$root" rev-parse HEAD)" records="$(state "$root" memory _bmad-output)"
+  out="$(update "$root" --from 0.1.1)"
+  case "$out" in *'<<<<<<<'*|*'left alone'*) fail "a clean update reports problems: $out" ;; esac
+  expect "warning about pushes" "$out" 'agents now push planning docs'
+  [ "$(git -C "$root" rev-parse HEAD)" = "$before" ] || fail "the update committed"
+  expect "uncommitted changes" "$(git -C "$root" status --porcelain)" '^ M AGENTS.md$'
+  [ "$(state "$root" memory _bmad-output)" = "$records" ] || fail "the update changed the records"
+  [ "$(cat "$root/.template-version")" = "$version" ] || fail "wrong version recorded"
+  expect "my heading" "$(cat "$root/AGENTS.md")" '^# My workspace$'
+  expect "my hook, then the new step" "$(sed -n '/^   - My hook/{n;p;}' "$root/AGENTS.md")" '^3\. Push this repo'
+  expect "my helpers" "$(cat "$root/_bmad/custom/workspace.md")" '^- \*\*Helpers\*\* get'
+  expect "new rules for BMad" "$(cat "$root/_bmad/custom/workspace.md")" '^- \*\*Pushing:\*\*'
+  asks_first "$root" '`main`'
+  # Apart from those edits, it's what a new project would have.
+  create fresh --planning-remote git@example.invalid:you/p.git
+  edit "$root/AGENTS.md" 's/^   - My hook/   - A hook/; s/^# My workspace$/# old workspace/'
+  edit "$root/_bmad/custom/workspace.md" 's/\*\*Helpers\*\*/**Subagents**/'
+  for file in .template-version .gitignore .githooks/post-commit .githooks/post-merge AGENTS.md README.md _bmad/custom/workspace.md scripts/update_qmd.sh; do
+    [ "$(sed 's/fresh/old/g' "fresh-planning/$file")" = "$(cat "$root/$file")" ] || fail "$file differs from a new project's"
+  done
+  git -C "$root" add -A
+  git -C "$root" commit --quiet -m "Update from the templates"
+  check_project "$root" old main
+
+  # Both changed the same line
+  edit conflict/AGENTS.md "s/^3\. Don't push either repo.*/3. Push whenever you like./"
+  git -C conflict commit --quiet -am "My rule"
+  out="$(update conflict --from v0.1.1)"
+  expect "list of conflicts" "$out" '^  AGENTS.md$'
+  expect "my side" "$(sed -n '/^<<<<<<< /,/^=======$/p' conflict/AGENTS.md)" 'Push whenever you like'
+  expect "the templates' side" "$(sed -n '/^=======$/,/^>>>>>>> /p' conflict/AGENTS.md)" 'Push this repo'
+  [ "$(grep -c '^<<<<<<<' conflict/AGENTS.md)" = 1 ] || fail "more than one conflict"
+
+  # Deleted, renamed and replaced files stay that way
+  git -C removed rm --quiet _bmad/custom/workspace.md
+  git -C removed mv README.md ABOUT.md
+  mv removed/AGENTS.md removed/RULES.md
+  ln -s RULES.md removed/AGENTS.md
+  git -C removed add -A
+  git -C removed commit --quiet -m "My layout"
+  before="$(state removed ./RULES.md ./ABOUT.md)"
+  out="$(update removed --from 0.1.1)"
+  for file in _bmad/custom/workspace.md AGENTS.md; do
+    expect "files left alone" "$(printf '%s\n' "$out" | sed -n '/left alone/,/^$/p')" "^  $file\$"
+  done
+  [ ! -e removed/README.md ] && [ ! -e removed/_bmad/custom/workspace.md ] || fail "a deleted file came back"
+  [ -L removed/AGENTS.md ] && [ "$(state removed ./RULES.md ./ABOUT.md)" = "$before" ] || fail "a renamed file changed"
+}
+edit() { # edit FILE SED_SCRIPT: like sed -i, which differs between Linux and macOS
+  sed "$2" "$1" > "$WORK/edit.tmp"
+  if cmp -s "$1" "$WORK/edit.tmp"; then fail "the edit of $1 changed nothing"; fi
+  cat "$WORK/edit.tmp" > "$1"
+}
+
+case_updatenew() { # a project from v0.1.0, and projects that recorded their version
+  setup_case updatenew
+  release v0.1.0
+  "$TEST_BASH" v0.1.0/new-project.sh first ${BMAD_REF:+--bmad-ref "$BMAD_REF"}
+  not_updated "no version" "doesn't say which templates it has" first-planning
+  not_updated "a wrong version" "can't find the templates" first-planning --from 0.0.9
+  # The templates of the records changed after v0.1.0, but the records must not.
+  local records
+  records="$(state first-planning memory _bmad-output)"
+  update first-planning --from 0.1.0
+  [ "$(state first-planning memory _bmad-output)" = "$records" ] || fail "the update changed the records"
+  [ -x first-planning/.githooks/post-merge ] || fail "the new hook is missing, or can't run"
+  git -C first-planning add -A
+  git -C first-planning commit --quiet -m "Update from the templates"
+  check_project "$WORK/first-planning" first main
+
+  create listed --ask-before-push 'main,release/*'
+  local root="$WORK/listed-planning" version out
+  version="$(cat "$REPO/templates/.template-version.tmpl")"
+  [ "$(git -C "$root" show HEAD:.template-version)" = "$version" ] || fail "the version isn't recorded"
+  cp -R "$root" edited
+  edit edited/AGENTS.md 's/^`main`, `release\/\*`$/`main`, `mine`/'
+  git -C edited commit --quiet -am "My list"
+
+  # A later release: this one is tagged, then the templates change.
+  git clone --quiet --no-local "$REPO" tool 2>/dev/null
+  (cd "$REPO" && tar -cf - --exclude ./.git .) | tar -xf - -C tool
+  git -C tool add -A
+  git -C tool commit --quiet --allow-empty -m "This release"
+  git -C tool tag -f "v$version" >/dev/null
+  echo 99.0.0 > tool/templates/.template-version.tmpl
+  edit tool/templates/AGENTS.md.tmpl 's/^Ask before pushing these/Always ask before pushing these/'
+  git -C tool rm --quiet templates/opencode.json.tmpl
+  git -C tool commit --quiet -am "Next release"
+  TOOL="$WORK/tool"
+  for root in "$root" edited; do
+    out="$(cd "$root" && update)"
+    case "$out" in *'<<<<<<<'*) fail "the ask-first list conflicts: $out" ;; esac
+    expect "new text" "$(cat "$root/AGENTS.md")" '^Always ask before pushing these'
+    [ ! -e "$root/opencode.json" ] || fail "a file that the templates dropped is still there"
+  done
+  asks_first "$WORK/listed-planning" '`main`, `release/*`'
+  asks_first edited '`main`, `mine`'
+
+  # An older copy of the tool doesn't take a project back.
+  git -C edited add -A
+  git -C edited commit --quiet -m "Update from the templates"
+  git -C tool tag v99.0.0
+  expect "a second update" "$(update edited)" 'already up to date'
+  [ -z "$(git -C edited status --porcelain)" ] || fail "a second update changed something"
+  git -C tool checkout --quiet "v$version"
+  not_updated "an older tool" "aren't older" edited
+}
+
 if [ $# -eq 2 ] && [ "$1" = --case ]; then
   TMP=$TMP_ROOT "case_$2"
   exit 0
@@ -489,7 +642,7 @@ trap 'rm -rf "$TMP_ROOT"' EXIT
 (TMP=$TMP_ROOT; setup_case fetch; refused "fetching the installer" 'unknown coding agent' fetch --agents nosuchagent)
 
 failed=0
-set -- new existing empty early git3 git3new team noindex
+set -- new existing empty early git3 git3new team noindex update updatenew
 while [ $# -gt 0 ]; do
   pids='' running=0
   while [ $# -gt 0 ] && [ "$running" -lt "$TEST_JOBS" ]; do

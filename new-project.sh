@@ -147,6 +147,7 @@ esac
 git var GIT_COMMITTER_IDENT >/dev/null 2>&1 || die "set git's user.name and user.email first"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/lib.sh"
 PLANNING="$NAME-planning"
 [ -d "$DIR" ] || die "$DIR is not a directory"
 ROOT="$(cd "$DIR" && pwd)/$PLANNING"
@@ -218,23 +219,8 @@ BMAD_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$(dirname "$BMAD_SKILL")/bm
 
 step "writing the planning files"
 [ -n "$ASK_FIRST" ] || ASK_FIRST="\`$MAIN\`"
-quote() { printf '%s' "$1" | sed 's/[\\&|]/\\&/g'; }
-fill() {
-  sed -e "s|@@NAME@@|$(quote "$NAME")|g" \
-      -e "s|@@PLANNING@@|$(quote "$PLANNING")|g" \
-      -e "s|@@MAIN@@|$(quote "$MAIN")|g" \
-      -e "s|@@DATE@@|$(date +%Y-%m-%d)|g" \
-      -e "s|@@BMAD_VERSION@@|$(quote "$BMAD_VERSION")|g" \
-      -e "s|@@CODE_REMOTE@@|$(quote "${CODE_REMOTE:-<code-repo-url>}")|g" \
-      -e "s|@@PLANNING_REMOTE@@|$(quote "${PLANNING_REMOTE:-<planning-repo-url>}")|g" \
-      -e "s|@@ASK_FIRST@@|$(quote "$ASK_FIRST")|g"
-}
-while IFS= read -r template; do
-  out="$ROOT/$(printf '%s\n' "${template%.tmpl}" | fill)"
-  mkdir -p "$(dirname "$out")"
-  fill < "$HERE/templates/$template" > "$out"
-  if [ -x "$HERE/templates/$template" ]; then chmod +x "$out"; fi
-done < <(cd "$HERE/templates" && find . -name '*.tmpl' | sed 's|^\./||' | sort)
+# In a subshell, so that a failure in it reaches the ERR trap.
+(fill_templates "$HERE/templates" "$ROOT")
 
 step "committing the planning repo"
 if [ -n "$PLANNING_REMOTE" ]; then git -C "$ROOT" remote add origin "$PLANNING_REMOTE"; fi
